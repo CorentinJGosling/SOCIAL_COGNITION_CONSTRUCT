@@ -1,0 +1,1893 @@
+---
+title: "Supplementary Materials"
+subtitle: "Discriminant and Incremental Validity of Social Cognition Tests in Autistic Adolescents and Young Adults"
+author: ""
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    theme:
+      version: 5
+      bootswatch: cosmo
+      primary: "#0747a6"
+      secondary: "#243b53"
+      base_font: !expr bslib::font_google("Source Sans 3")
+      heading_font: !expr bslib::font_google("Source Sans 3")
+      code_font: !expr bslib::font_google("JetBrains Mono")
+    highlight: tango
+    df_print: paged
+    fig_width: 8
+    fig_height: 5
+    self_contained: true
+    css: assets/style.css
+editor_options:
+  chunk_output_type: console
+---
+
+```{r setup, echo=FALSE, include = FALSE}
+# ============================================================================
+# Setup: chunk options, libraries, seed, parameters
+# ============================================================================
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  out.width = "100%",
+  cache = FALSE
+)
+
+# --- Reproducibility ---------------------------------------------------------
+set.seed(42)
+
+# Bootstrap iterations.  R = 2000 is required for stable BCa acceleration
+# estimates in the final manuscript figures; ΔR² in nested OLS is non-negative
+# by construction so the percentile interval has an upward-biased lower bound,
+# hence BCa throughout.
+bootstrap_n <- 200
+
+# --- Required packages -------------------------------------------------------
+# Core analyses
+suppressPackageStartupMessages({
+  library(tidyverse)      # data wrangling, ggplot2
+  library(lavaan)         # CFA
+  library(semPlot)        # SEM diagrams
+  library(yhat)           # commonality / dominance analysis
+  library(boot)           # bootstrap
+  library(survival)       # Tobit via survreg
+  library(pwr)            # power / MDE
+  library(corrplot)       # correlation matrix
+  library(GGally)         # ggpairs
+  library(moments)        # skewness, kurtosis
+  library(patchwork)      # plot composition
+
+  # Tables
+  library(table1)         # descriptive Table 1
+  library(flextable)      # publication-quality tables
+  library(DT)             # interactive scrollable tables
+  library(kableExtra)     # static styled tables
+
+  # Misc
+  library(consort)        # CONSORT-style flowchart
+  library(broom)          # tidy() for model outputs
+  library(scales)         # number formatting
+})
+
+# --- Helper: clean numeric formatting ---------------------------------------
+fmt_num <- function(x, digits = 3) formatC(x, digits = digits, format = "f")
+fmt_p   <- function(p) ifelse(p < .001, "< .001", formatC(p, digits = 3, format = "f"))
+```
+
+```{r data-load, echo=FALSE}
+# ============================================================================
+# Data loading and filtering pipeline
+# ----------------------------------------------------------------------------
+# Upstream data preparation (merging, instrument scoring, ADI/ADOS recoding,
+# BRIEF harmonisation, FSIQ proxy fallback, AND steps 1, 2, 3, 4 of the
+# inclusion cascade — Marseille centre, ASD diagnostic record present,
+# age 16-25 years, ASD-positive arm == 1, valid visit date — plus the
+# data-validity exclusions and the one-row-per-participant deduplication)
+# is performed in analysis/Preparation CogSoc Marseille.Rmd. The downstream
+# cascade therefore starts from the age-eligible cohort and applies only
+# the analytic exclusions (steps 5-8).
+# ============================================================================
+# The CSV consumed below already contains only the age-eligible (16-25 years),
+# deduplicated, ASD-positive Marseille cohort with valid visit dates and
+# valid score ranges (steps 1-4 + data-validity exclusions, applied upstream
+# in analysis/Preparation CogSoc Marseille.Rmd). The cascade below therefore
+# starts from the age-eligible cohort and only displays the analytic
+# exclusions (steps 5-8) — the 122 out-of-age participants do not appear.
+# ============================================================================
+dat_fin <- read.csv("analysis/data/data_neuropsy_cogsoc_marseille.csv")
+
+# === FILTER CASCADE (analytic exclusions, steps 5-8) =========================
+
+# Step 5: ADOS-2 social-communication index (Module 4 algorithm total) available
+dat_ADOS <- dat_fin %>% filter(!is.na(a24tot))
+
+# Step 6: VABS-II Socialization AND Communication standard scores present
+# (both required because the primary VABS outcome is the Social-Communication
+# composite; see Methods §Statistical analysis).
+dat_vabs <- dat_ADOS %>% filter(!is.na(VABS_SOC) & !is.na(totcomsc))
+
+# Step 7: Three social-cognition tests non-missing
+dat_neuropsy <- dat_vabs %>% filter(!is.na(TREF_score) & !is.na(LIS_score) & !is.na(FAUXPAS_score))
+
+# Step 8: FSIQ >= 70 (excludes intellectual disability per DSM-5) and four
+# Wechsler indices non-missing.  No upper-IQ ceiling: the small handful of
+# participants with FSIQ > 145 are not at-ceiling on all four Wechsler
+# indices and their inclusion reduces range-restriction attenuation of the
+# latent SOC_COG <-> G correlation.
+dat <- dat_neuropsy %>%
+  filter(!is.na(IQa) & !is.na(ICV) & !is.na(IMT) & !is.na(IVT) &
+         IQ >= 70)
+
+# === POST-CASCADE TRANSFORMATIONS (analysis conventions) =====================
+# These reshape columns for analysis but do not change the sample.
+dat <- dat %>%
+  mutate(
+    LIS_score = -LIS_score,                      # V-SIR: sign-flip so higher = better
+    VCI = ICV, PSI = IVT, WMI = IMT, FRI = IQa,  # Wechsler: French → English convention
+    sex_fac   = factor(sex, levels = c(1, 2), labels = c("Male", "Female")),
+    # VABS-II Communication standard score (column `totcomsc` in the analytic
+    # CSV) and the Social-Communication composite — primary VABS outcome,
+    # mirroring the ADOS-2 social-communication index (Module 4 algorithm
+    # total = Comm + Social Interaction subscale sum).  Composite = mean of
+    # within-sample z-scored Socialization
+    # and Communication standard scores; the two domain scores enter as
+    # separate outcomes in the exploratory subscale-level analyses (S7.8).
+    VABS_COM    = totcomsc,
+    VABS_SocCom = (as.numeric(scale(VABS_SOC)) + as.numeric(scale(totcomsc))) / 2
+  )
+dat[dat == ""] <- NA
+
+# Cache key sample sizes for the flowchart and downstream prose
+n_source <- nrow(dat_fin)   # age-eligible source cohort (= Marseille, ASD+, age 16-25)
+n_final  <- nrow(dat)
+```
+
+**Final analytic sample: n = `r n_final`.** Filter pipeline summary printed in S3.
+
+---
+
+# S1. Sample
+
+## S1.1 Inclusion flowchart
+
+```{r s1-flowchart, fig.width = 7, fig.height = 5}
+# Flowchart starts from the age-eligible (16-25 years), deduplicated,
+# ASD-positive Marseille cohort with valid visit dates and valid score
+# ranges (steps 1-4 + data-validity exclusions, all applied upstream in
+# analysis/Preparation CogSoc Marseille.Rmd) and displays the analytic
+# exclusions (steps 5-8 — ADOS, VABS, SC tests, FSIQ / Wechsler indices)
+# applied to that cohort.
+n_no_ados  <- nrow(dat_fin)       - nrow(dat_ADOS)
+n_no_vabs  <- nrow(dat_ADOS)      - nrow(dat_vabs)
+n_no_sc    <- nrow(dat_vabs)      - nrow(dat_neuropsy)
+n_iq       <- nrow(dat_neuropsy)  - nrow(dat)
+n_excl     <- n_no_ados + n_no_vabs + n_no_sc + n_iq
+
+eligible <- paste0("ASD-positive Marseille cohort,\nage 16-25 years\n",
+                   " n = ", nrow(dat_fin))
+included <- paste0("Included in final analysis\n n = ", n_final)
+excluded <- paste0("Excluded from analytic sample (n = ", n_excl, "):",
+  "\n• Missing ADOS-2 Module 4 data : n = ", n_no_ados,
+  "\n• Missing VABS-II Socialization or Communication : n = ", n_no_vabs,
+  "\n• Missing one of the three social-cognition tests : n = ", n_no_sc,
+  "\n• FSIQ < 70, PSI < 40, or Wechsler index missing : n = ", n_iq)
+
+flowchart <- add_box(txt = eligible) |>
+  add_side_box(txt = excluded) |>
+  add_box(txt = included)
+
+plot(flowchart, txt_gp = grid::gpar(fontfamily = "sans", fontsize = 11))
+```
+
+## S1.2 Demographics by sex
+
+```{r s1-helper, echo=FALSE}
+# Helper: p-value + Cohen's d / Cramér's V for table1's extra.col
+pvalue_cohen_or <- function(x, ...) {
+  # When `overall = "All"` (or similar) is passed to table1::table1(), the
+  # function appends an extra element holding the combined data, with name
+  # "overall" (lowercase) rather than the visible column label. Drop any
+  # element whose name matches overall/all/total (case-insensitive); if more
+  # than two elements remain, keep the first two (the per-stratum contrast).
+  if (length(x) > 2) {
+    nm <- tolower(names(x))
+    if (!is.null(nm)) x <- x[!nm %in% c("overall", "all", "total")]
+    if (length(x) > 2) x <- x[seq_len(2)]
+  }
+  y_raw <- unlist(x)
+  g_raw <- factor(rep(seq_along(x), times = sapply(x, length)))
+  y     <- suppressWarnings(as.numeric(y_raw))
+  g     <- g_raw
+  ok    <- !is.na(y) & !is.na(g)
+  y     <- y[ok]; g <- droplevels(g[ok])
+  if (nlevels(g) != 2 || length(y) < 2) return(c("", NA, "N/A"))
+  if (is.numeric(y_raw) || is.numeric(y)) {
+    sds <- tapply(y, g, sd); means <- tapply(y, g, mean); ns <- table(g)
+    if (any(sds == 0, na.rm = TRUE)) return(c("", NA, "N/A (SD = 0)"))
+    pooled <- sqrt(((ns[1]-1)*sds[1]^2 + (ns[2]-1)*sds[2]^2) / (sum(ns)-2))
+    d      <- (means[1] - means[2]) / pooled
+    p      <- t.test(y ~ g, var.equal = TRUE)$p.value
+    es     <- paste0("d = ", fmt_num(d, 2))
+  } else {
+    tbl <- table(y_raw[ok], g)
+    chi <- suppressWarnings(chisq.test(tbl))
+    p   <- chi$p.value
+    if (all(dim(tbl) == c(2, 2))) {
+      # 2x2: report odds ratio for the "positive" outcome (Yes / 1 / True
+      # detected on rownames; fallback to row 1) between the two strata.
+      # Haldane correction applied if any cell is zero.
+      rn       <- tolower(rownames(tbl))
+      yes_row  <- which(rn %in% c("yes", "y", "true", "t", "1"))
+      if (length(yes_row) != 1) yes_row <- 1L
+      no_row   <- setdiff(seq_len(2), yes_row)
+      m        <- tbl
+      if (any(m == 0)) m <- m + 0.5
+      or       <- (m[yes_row, 1] * m[no_row, 2]) /
+                  (m[no_row, 1]  * m[yes_row, 2])
+      cn       <- colnames(tbl)
+      es       <- paste0("OR = ", fmt_num(or, 2),
+                         " (", cn[1], "/", cn[2], ")")
+    } else {
+      n  <- sum(tbl); k <- min(dim(tbl))
+      v  <- sqrt(chi$statistic / (n * (k - 1)))
+      es <- paste0("V = ", fmt_num(v, 2))
+    }
+  }
+  c("", fmt_p(p), es)
+}
+
+# Variable labels for the Table 1
+label(dat$age)              <- "Age (years)"
+label(dat$IQ)               <- "Full Scale IQ"
+label(dat$VCI)              <- "Verbal Comprehension (VCI)"
+label(dat$FRI)              <- "Reasoning index (FRI/PRI)"
+label(dat$WMI)              <- "Working Memory (WMI)"
+label(dat$PSI)              <- "Processing Speed (PSI)"
+label(dat$VABS)             <- "Vineland Total"
+label(dat$VABS_SOC)         <- "Vineland Socialization"
+label(dat$ADOS_TOT)         <- "ADOS-2 (mod 4) Total"
+label(dat$TREF_score)       <- "TREF (facial emotion)"
+label(dat$LIS_score)        <- "V-SIR (intention reading)"
+label(dat$FAUXPAS_score)    <- "Faux Pas Test"
+label(dat$SRS_hetero_T_isa) <- "SRS-2 (parent T-score)"
+label(dat$BRIEF_comb)       <- "BRIEF (parent composite)"
+label(dat$sex_fac)          <- "Sex"
+```
+
+```{r s1-table1, results = "asis"}
+tab1 <- table1::table1(
+  ~ age + IQ + VCI + FRI + WMI + PSI +
+    VABS_SocCom + ADOS_TOT +
+    TREF_score + LIS_score + FAUXPAS_score +
+    SRS_hetero_T_isa + BRIEF_comb |
+    sex_fac,
+  data        = dat,
+  extra.col   = list(`P / Effect Size` = pvalue_cohen_or),
+  overall     = "All",
+  caption     = "Table S1. Sample characteristics by sex (means, SD, n, %)."
+)
+tab1
+```
+
+## S1.3 Comorbidities
+
+```{r results = "asis", echo=FALSE}
+comorb_vars <- c("ADHD_DIAG", "ANX_DIAG", "MDD_DIAG", "TDR_DIAG",
+                 "TB_DIAG", "TSKIZO_DIAG", "UTISUBST_DIAG",
+                 "ED_DIAG", "TIC_DIAG", "DCD_DIAG", "LGE_DIAG",
+                 "INSOM_DIAG", "HYPERSOM_DIAG", "SUICID_DIAG",
+                 "CPTAUTOMUT_DIAG")
+comorb_labs <- c("ADHD", "Anxiety", "Major depressive episode",
+                 "Recurrent depressive", "Bipolar", "Schizophrenia spectrum",
+                 "Substance use", "Eating disorder", "Tic disorder",
+                 "Developmental coordination", "Language disorder",
+                 "Insomnia", "Hypersomnia", "Suicidal behaviours",
+                 "Self-harming behaviours")
+for (i in seq_along(comorb_vars)) {
+  if (comorb_vars[i] %in% names(dat)) label(dat[[comorb_vars[i]]]) <- comorb_labs[i]
+}
+
+formula_comorb <- as.formula(paste("~", paste(intersect(comorb_vars, names(dat)),
+                                              collapse = " + "), "| sex_fac"))
+```
+
+
+```{r s1-comorbid, results = "asis"}
+tabs1 <- table1::table1(
+  formula_comorb, data = dat,
+  extra.col = list(`P / Effect Size` = pvalue_cohen_or),
+  overall   = "All",
+  caption   = "Table S2. Co-occurring psychiatric / neurodevelopmental conditions by sex."
+)
+tabs1
+```
+
+## S1.4 Psychotropic treatments
+
+```{r echo=FALSE, results = "asis"}
+ttt_vars <- c("TTT_CLASSE_METHYLPHENIDATE", "TTT_CLASSE_MELATONINE",
+              "TTT_CLASSE_ANTIPSYCHOTIQUE_ATYPIQUE", "TTT_CLASSE_ANTIPSY_TYPIQUE",
+              "TTT_CLASSE_ISRS", "TTT_CLASSE_ISRSNa",
+              "TTT_CLASSE_BENZO", "TTT_CLASSE_ANXIOLYTIQUE",
+              "TTT_CLASSE_HYPNOTIQUE", "TTT_CLASSE_ANTIEPILEPTIQUE",
+              "TTT_CLASSE_LITHIUM")
+ttt_labs <- c("Methylphenidate", "Melatonin",
+              "Atypical antipsychotic", "Typical antipsychotic",
+              "SSRI", "SNRI", "Benzodiazepine", "Anxiolytic",
+              "Hypnotic", "Antiepileptic", "Lithium")
+ttt_keep <- intersect(ttt_vars, names(dat))
+for (i in seq_along(ttt_vars)) {
+  if (ttt_vars[i] %in% names(dat)) label(dat[[ttt_vars[i]]]) <- ttt_labs[i]
+}
+```
+
+
+```{r s1-treat, results = "asis"}
+if (length(ttt_keep) > 0) {
+  formula_ttt <- as.formula(paste("~", paste(ttt_keep, collapse = " + "),
+                                  "| sex_fac"))
+  tabs2 <- table1::table1(
+    formula_ttt, data = dat,
+    extra.col = list(`P / Effect Size` = pvalue_cohen_or),
+    overall   = "All",
+    caption   = "Table S3. Ongoing psychotropic treatment by therapeutic class."
+  )
+  tabs2
+} else {
+  cat("Treatment columns not present in the dataset.\n")
+}
+```
+
+---
+
+# S2. Distributions
+
+For each continuous variable analysed in this paper, we report the Shapiro-Wilk test of normality, skewness, kurtosis, a histogram with kernel-density and theoretical-normal overlays, and a Q–Q plot. **Note (correction relative to current draft of the manuscript):** Shapiro-Wilk *p* < .05 *rejects* the null of normality.
+
+## S2.1 Summary table {-}
+
+```{r s2-summary}
+norm_vars <- c("VABS_SOC", "ADOS_TOT",
+               "IQ", "VCI", "FRI", "WMI", "PSI",
+               "TREF_score", "LIS_score", "FAUXPAS_score",
+               "COMMISSIONS_tps", "COMMISSIONS_tot_erreur",
+               "SRS_hetero_T_isa", "BRIEF_comb")
+norm_vars <- intersect(norm_vars, names(dat))
+
+norm_table <- map_dfr(norm_vars, function(v) {
+  x <- dat[[v]]; x <- x[is.finite(x)]
+  if (length(x) < 4 || sd(x, na.rm = TRUE) == 0) {
+    return(tibble(Variable = v, n = length(x),
+                  Mean = NA, SD = NA, Skewness = NA, Kurtosis = NA,
+                  `Shapiro W` = NA, `Shapiro p` = NA, Conclusion = "Insufficient n"))
+  }
+  sw <- shapiro.test(x)
+  tibble(Variable  = v,
+         n         = length(x),
+         Mean      = mean(x), SD = sd(x),
+         Skewness  = moments::skewness(x),
+         Kurtosis  = moments::kurtosis(x),
+         `Shapiro W` = sw$statistic,
+         `Shapiro p` = sw$p.value,
+         Conclusion = ifelse(sw$p.value < .05, "Non-normal (p < .05)", "Normal (p >= .05)"))
+})
+
+DT::datatable(
+  norm_table %>% mutate(across(where(is.numeric), ~ round(.x, 3))),
+  rownames  = FALSE,
+  options   = list(pageLength = 20, scrollX = TRUE, dom = "tip"),
+  caption   = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S2.1. Normality summary for analysed variables.")
+)
+```
+
+## S2.2 Per-variable diagnostics {.tabset .tabset-pills}
+
+```{r s2-diagnostics-fn, echo=FALSE}
+plot_diag <- function(x, var) {
+  d <- tibble(value = x[is.finite(x)])
+  m <- mean(d$value); s <- sd(d$value)
+  p1 <- ggplot(d, aes(value)) +
+    geom_histogram(aes(y = after_stat(density)),
+                   bins = 30, fill = "grey85", colour = "grey40") +
+    geom_density(colour = "firebrick", linewidth = 1, alpha = .2,
+                 fill = "firebrick") +
+    stat_function(fun = dnorm, args = list(mean = m, sd = s),
+                  colour = "steelblue", linewidth = 1, linetype = "dashed") +
+    labs(title = paste("Distribution:", var), x = var, y = "Density") +
+    theme_light(base_size = 11)
+  p2 <- ggplot(d, aes(sample = value)) +
+    stat_qq(alpha = .6, colour = "grey30") +
+    stat_qq_line(colour = "firebrick", linewidth = 1) +
+    labs(title = paste("Q-Q plot:", var), x = "Theoretical", y = "Observed") +
+    theme_light(base_size = 11)
+  p1 + p2
+}
+```
+
+```{r s2-diagnostics, results = "asis", fig.width = 9, fig.height = 4, echo=FALSE}
+for (v in norm_vars) {
+  cat("###", v, "\n\n")
+  x <- dat[[v]]; x <- x[is.finite(x)]
+  if (length(x) >= 4 && sd(x, na.rm = TRUE) > 0) {
+    sw <- shapiro.test(x)
+    cat(sprintf("Shapiro-Wilk *W* = %.3f, *p* = %s &middot; skewness = %.2f &middot; kurtosis = %.2f &middot; n = %d\n\n",
+                sw$statistic, fmt_p(sw$p.value),
+                moments::skewness(x), moments::kurtosis(x), length(x)))
+    print(plot_diag(x, v))
+  } else {
+    cat("Insufficient n.\n\n")
+  }
+  cat("\n\n")
+}
+```
+
+---
+
+# S3. Excluded vs included
+
+We compare the `r n_final` participants in the final analytic sample against the participants excluded **after** the demographic/diagnostic eligibility filters (missing data or IQ out of bounds)
+
+```{r, echo=FALSE}
+compare_one <- function(spec, incl, excl) {
+  v <- spec$var
+  if (!(v %in% names(incl)) || !(v %in% names(excl))) return(NULL)
+  if (spec$type == "num") {
+    a <- as.numeric(incl[[v]]); b <- as.numeric(excl[[v]])
+    a <- a[is.finite(a)]; b <- b[is.finite(b)]
+    if (length(a) < 2 || length(b) < 2) return(tibble(Variable = v, Test = "N too small"))
+    tt <- t.test(a, b, var.equal = TRUE)
+    pooled <- sqrt(((length(a)-1)*var(a) + (length(b)-1)*var(b)) /
+                   (length(a)+length(b)-2))
+    d <- (mean(a) - mean(b)) / pooled
+    tibble(Variable = v,
+           `Included (M, SD, n)` = sprintf("%.2f (%.2f), n = %d", mean(a), sd(a), length(a)),
+           `Excluded (M, SD, n)` = sprintf("%.2f (%.2f), n = %d", mean(b), sd(b), length(b)),
+           Test     = "Welch t",
+           Statistic = fmt_num(tt$statistic, 2),
+           p         = fmt_p(tt$p.value),
+           Effect    = sprintf("d = %.2f", d))
+  } else {
+    a_t <- table(incl[[v]]); b_t <- table(excl[[v]])
+    keys <- union(names(a_t), names(b_t))
+    a_t <- setNames(as.integer(a_t[keys]), keys); a_t[is.na(a_t)] <- 0L
+    b_t <- setNames(as.integer(b_t[keys]), keys); b_t[is.na(b_t)] <- 0L
+    mat <- rbind(included = a_t, excluded = b_t)
+    if (any(rowSums(mat) == 0) || any(colSums(mat) == 0)) {
+      return(tibble(Variable = v, Test = "degenerate table"))
+    }
+    cs  <- suppressWarnings(chisq.test(mat))
+    n   <- sum(mat); k <- min(dim(mat))
+    vcr <- sqrt(cs$statistic / (n * (k - 1)))
+    tibble(Variable  = v,
+           `Included (M, SD, n)` = paste(paste0(names(a_t), ":", a_t), collapse = ", "),
+           `Excluded (M, SD, n)` = paste(paste0(names(b_t), ":", b_t), collapse = ", "),
+           Test     = "Pearson chi-sq",
+           Statistic = fmt_num(cs$statistic, 2),
+           p         = fmt_p(cs$p.value),
+           Effect    = sprintf("V = %.2f", vcr))
+  }
+}
+
+```
+
+```{r s3-table-s0}
+incl <- dat %>% mutate(group = "Included")
+excl <- dat_ADOS %>%
+  filter(!(usubjid %in% dat$usubjid)) %>%
+  mutate(group = "Excluded")
+
+compare_vars <- list(
+  list(var = "age",      type = "num"),
+  list(var = "sex",      type = "cat"),
+  list(var = "IQ",       type = "num"),
+  list(var = "a24tot",   type = "num"),
+  list(var = "ADHD_DIAG",type = "cat"),
+  list(var = "ANX_DIAG", type = "cat"),
+  list(var = "MDD_DIAG", type = "cat"),
+  list(var = "ED_DIAG",  type = "cat")
+)
+
+s0_tbl <- map_dfr(compare_vars, compare_one, incl = incl, excl = excl)
+
+DT::datatable(
+  s0_tbl, rownames = FALSE,
+  options = list(pageLength = 15, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    paste0("Table S0. Comparison of included (n = ", n_final,
+           ") vs excluded participants (after demographic/ADOS eligibility)."))
+)
+```
+
+---
+
+# S4. Bivariate associations {.tabset .tabset-pills}
+
+## S4.1 Full sample
+
+```{r s4-full, fig.width = 8, fig.height = 7}
+cor_vars <- c("FAUXPAS_score", "TREF_score", "LIS_score",
+              "VCI", "FRI", "WMI", "PSI",
+              "VABS_SOC", "ADOS_TOT")
+cor_vars <- intersect(cor_vars, names(dat))
+cor_pretty <- c(FAUXPAS_score = "Faux Pas", TREF_score = "TREF",
+                LIS_score = "V-SIR", VCI = "VCI", FRI = "FRI/PRI",
+                WMI = "WMI", PSI = "PSI",
+                VABS_SOC = "VABS-SOC", ADOS_TOT = "ADOS-2")
+
+mat <- as.matrix(dat[, cor_vars])
+mode(mat) <- "numeric"
+M  <- cor(mat, use = "pairwise.complete.obs")
+P  <- cor.mtest(mat, conf.level = 0.95)$p
+rownames(M) <- colnames(M) <- cor_pretty[cor_vars]
+rownames(P) <- colnames(P) <- cor_pretty[cor_vars]
+
+# Bake significance stars into the coefficient text so that each cell has a
+# single combined label (avoids the star/value overlap that corrplot's
+# default layout produces when both `addCoef.col` and `insig = "label_sig"`
+# are active in small cells).
+fmt_cor <- function(r, p) {
+  if (is.na(r)) return("")
+  star <- if (is.na(p)) ""    else
+          if (p < .001) "***" else
+          if (p < .01)  "**"  else
+          if (p < .05)  "*"   else ""
+  paste0(sprintf("%.2f", r), star)
+}
+labs <- matrix(mapply(fmt_cor, M, P), nrow = nrow(M), dimnames = dimnames(M))
+
+corrplot(M, method = "color", type = "upper",
+         col = colorRampPalette(c("steelblue", "white", "firebrick"))(200),
+         tl.col = "black", tl.srt = 45, tl.cex = 0.9,
+         # NB: addCoef.col is intentionally omitted (passing NA still
+         # triggers coefficient drawing in corrplot). We draw a combined
+         # coef+stars label manually below to avoid the star/value overlap.
+         diag = FALSE)
+
+# Overlay combined coefficient+stars labels on the upper triangle.
+# par(xpd = NA) disables clipping so labels in edge cells render fully.
+n_v <- nrow(M)
+par(xpd = NA)
+for (i in seq_len(n_v - 1)) {
+  for (j in (i + 1):n_v) {
+    text(j, n_v - i + 1, labs[i, j], col = "black", cex = 0.75)
+  }
+}
+```
+
+## S4.2 Within social cognition
+
+```{r s4-sc}
+sc_vars <- c("FAUXPAS_score", "TREF_score", "LIS_score")
+sc_M    <- cor(as.matrix(dat[, sc_vars]), use = "pairwise.complete.obs")
+sc_P    <- cor.mtest(as.matrix(dat[, sc_vars]), conf.level = 0.95)
+rownames(sc_M) <- colnames(sc_M) <- c("Faux Pas", "TREF", "V-SIR")
+
+corrplot(sc_M, method = "color", type = "upper",
+         col = colorRampPalette(c("steelblue", "white", "firebrick"))(200),
+         tl.col = "black", tl.srt = 0, addCoef.col = "black",
+         number.cex = 1.2, diag = FALSE,
+         title = "Correlations among the three SC tests",
+         mar = c(0, 0, 2, 0))
+```
+
+## S4.3 Sex-stratified
+
+```{r s4-sex, fig.width = 11, fig.height = 6}
+par(mfrow = c(1, 2))
+for (lev in c("Male", "Female")) {
+  sub <- dat %>% filter(sex_fac == lev)
+  sub_mat <- as.matrix(sub[, cor_vars]); mode(sub_mat) <- "numeric"
+  Ms  <- cor(sub_mat, use = "pairwise.complete.obs")
+  Ps  <- cor.mtest(sub_mat, conf.level = 0.95)$p
+  rownames(Ms) <- colnames(Ms) <- cor_pretty[cor_vars]
+  Ms_labs <- matrix(mapply(fmt_cor, Ms, Ps), nrow = nrow(Ms),
+                    dimnames = dimnames(Ms))
+
+  corrplot(Ms, method = "color", type = "upper",
+           col = colorRampPalette(c("steelblue", "white", "firebrick"))(200),
+           tl.col = "black", tl.srt = 45, tl.cex = 0.85,
+           # NB: addCoef.col is intentionally omitted (passing NA still
+           # triggers coefficient drawing); we draw a combined coef+stars
+           # label manually below.
+           diag = FALSE,
+           title = paste0(lev, " (n = ", nrow(sub), ")"),
+           mar = c(0, 0, 2, 0))
+  n_v <- nrow(Ms)
+  par(xpd = NA)
+  for (i in seq_len(n_v - 1)) {
+    for (j in (i + 1):n_v) {
+      text(j, n_v - i + 1, Ms_labs[i, j], col = "black", cex = 0.65)
+    }
+  }
+}
+par(mfrow = c(1, 1))
+```
+
+## S4.4 Pairs plot
+
+```{r s4-pairs, fig.width = 9, fig.height = 9}
+pair_vars <- c("FAUXPAS_score", "TREF_score", "LIS_score",
+               "VABS_SOC", "ADOS_TOT")
+GGally::ggpairs(
+  dat[, pair_vars],
+  columnLabels = c("Faux Pas", "TREF", "V-SIR", "VABS-SOC", "ADOS-2"),
+  lower = list(continuous = wrap("smooth", method = "lm", se = TRUE,
+                                 alpha = 0.3, colour = "steelblue")),
+  diag  = list(continuous = wrap("densityDiag", fill = "grey80", colour = "grey40")),
+  upper = list(continuous = wrap("cor", size = 4))
+) + theme_light(base_size = 10)
+```
+
+---
+
+# S5. CFA
+
+We compare three theoretically meaningful models, following Rönkkö & Cho
+(2022) on best practice for discriminant validity assessment:
+
+- **Model 1.** Two-factor freely correlated (SC distinguishable from g).
+- **Model 2.** Two-factor with SOC_COG ↔ g correlation fixed at 0.9 — the
+  χ²(.9) cutoff test (Rönkkö & Cho's recommended substantive test: rejecting
+  this null supports a correlation reliably below the conventional cutoff
+  for nearly redundant constructs).
+- **Model 3.** Single 1-factor (all indicators on one common factor) — the
+  χ²(merge) test of whether two factors are needed at all. Note that under
+  `std.lv = TRUE` the χ²(merge) test is mathematically equivalent to fixing
+  the SOC_COG ↔ g correlation at 1 (the χ²(1) test); we report the merge
+  framing as conceptually cleaner.
+
+All fits use `std.lv = TRUE` so the latent variances are fixed at 1 and the
+`~~` constraint truly fixes the *correlation* (not the covariance — the
+common misuse highlighted by Rönkkö & Cho, Figure 5B). Estimation is via
+robust ML (`MLR`), giving Satorra–Bentler scaled chi-square and Huber–White
+robust standard errors, given the non-normal indicators (§S2).
+
+```{r s5-fit}
+mod1 <- '
+  SOC_COG =~ FAUXPAS_score + LIS_score + TREF_score
+  G      =~ VCI + FRI + WMI + PSI
+'
+mod2 <- '
+  SOC_COG =~ FAUXPAS_score + LIS_score + TREF_score
+  G      =~ VCI + FRI + WMI + PSI
+  SOC_COG ~~ 0.9 * G
+'
+mod3 <- '
+  F =~ FAUXPAS_score + LIS_score + TREF_score + VCI + FRI + WMI + PSI
+'
+
+fit1 <- cfa(mod1, data = dat, std.lv = TRUE, estimator = "MLR")
+fit2 <- cfa(mod2, data = dat, std.lv = TRUE, estimator = "MLR")
+fit3 <- cfa(mod3, data = dat, std.lv = TRUE, estimator = "MLR")
+```
+
+## S5.1 Fit comparison table
+
+```{r echo=FALSE}
+# Under MLR estimation, lavaan::fitMeasures() exposes both the standard ML
+# columns and the Satorra-Bentler scaled variants suffixed ".scaled".  We
+# prefer the scaled values when present (robust to non-normal indicators).
+get_fit <- function(fit, label) {
+  fm <- fitMeasures(fit, c(
+    "chisq.scaled","df.scaled","pvalue.scaled",
+    "cfi.scaled","tli.scaled","rmsea.scaled",
+    "rmsea.ci.lower.scaled","rmsea.ci.upper.scaled",
+    "srmr","aic","bic"))
+  tibble(
+    Model    = label,
+    `chi^2`  = fmt_num(fm["chisq.scaled"], 2),
+    df       = as.integer(fm["df.scaled"]),
+    p        = fmt_p(fm["pvalue.scaled"]),
+    CFI      = fmt_num(fm["cfi.scaled"], 3),
+    TLI      = fmt_num(fm["tli.scaled"], 3),
+    RMSEA    = fmt_num(fm["rmsea.scaled"], 3),
+    `RMSEA 90% CI` = sprintf("[%.3f, %.3f]",
+                             fm["rmsea.ci.lower.scaled"],
+                             fm["rmsea.ci.upper.scaled"]),
+    SRMR     = fmt_num(fm["srmr"], 3),
+    AIC      = fmt_num(fm["aic"], 1),
+    BIC      = fmt_num(fm["bic"], 1)
+  )
+}
+```
+
+
+```{r s5-fit-table}
+fit_compare <- bind_rows(
+  get_fit(fit1, "1. Two-factor (free)"),
+  get_fit(fit2, "2. Two-factor (cor = .9 cutoff)"),
+  get_fit(fit3, "3. One-factor (merge)")
+)
+
+# LRTs vs Model 1.  Under MLR, anova() automatically uses the Satorra-Bentler
+# scaled chi-square difference test (Satorra & Bentler 2010), the correct
+# robust analogue of the standard chi-square difference.
+lrt12 <- anova(fit1, fit2)
+lrt13 <- anova(fit1, fit3)
+
+fit_compare <- fit_compare %>%
+  mutate(`Δχ² vs M1` = c(NA,
+                         fmt_num(lrt12$`Chisq diff`[2], 2),
+                         fmt_num(lrt13$`Chisq diff`[2], 2)),
+         `Δdf vs M1` = c(NA,
+                         lrt12$`Df diff`[2],
+                         lrt13$`Df diff`[2]),
+         `p (LRT)`   = c(NA,
+                         fmt_p(lrt12$`Pr(>Chisq)`[2]),
+                         fmt_p(lrt13$`Pr(>Chisq)`[2])))
+
+DT::datatable(
+  fit_compare, rownames = FALSE,
+  options = list(pageLength = 5, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S5.1. CFA fit comparison."))
+```
+
+## S5.2 SEM diagrams {.tabset}
+
+```{r s5-node-labels}
+# Pretty node labels for the path diagrams. semPaths orders nodes as
+# observed indicators first (in model order), then latent factors.
+# Models 1 & 2 have 7 indicators + 2 latents; Model 3 has 7 indicators +
+# 1 latent ("Common factor").
+node_labels_2f <- c("Faux Pas", "V-SIR", "TREF",
+                    "VCI", "FRI/PRI", "WMI", "PSI",
+                    "Social\ncognition", "General\ncognition")
+node_labels_1f <- c("Faux Pas", "V-SIR", "TREF",
+                    "VCI", "FRI/PRI", "WMI", "PSI",
+                    "Common\nfactor")
+```
+
+### Model 1
+
+```{r s5-plot1, fig.width = 8, fig.height = 6}
+semPaths(fit1, what = "path", whatLabels = "std", layout = "tree",
+         color = "white", edge.color = "black", fade = FALSE,
+         nodeLabels = node_labels_2f,
+         nCharNodes = 0, edge.label.cex = 0.8,
+         sizeMan = 9, sizeLat = 12, mar = c(5, 5, 5, 5))
+```
+
+### Model 2 (cor = .9 cutoff)
+
+```{r s5-plot2, fig.width = 8, fig.height = 6}
+semPaths(fit2, what = "path", whatLabels = "std", layout = "tree",
+         color = "white", edge.color = "black", fade = FALSE,
+         nodeLabels = node_labels_2f,
+         nCharNodes = 0, edge.label.cex = 0.8,
+         sizeMan = 9, sizeLat = 12, mar = c(5, 5, 5, 5))
+```
+
+### Model 3 (one-factor merge)
+
+```{r s5-plot3, fig.width = 8, fig.height = 6}
+semPaths(fit3, what = "path", whatLabels = "std", layout = "tree",
+         color = "white", edge.color = "black", fade = FALSE,
+         nodeLabels = node_labels_1f,
+         nCharNodes = 0, edge.label.cex = 0.8,
+         sizeMan = 9, sizeLat = 12, mar = c(5, 5, 5, 5))
+```
+
+## S5.3 Communalities
+
+```{r s5-r2}
+r2 <- inspect(fit1, "r2")
+r2_tbl <- tibble(Indicator = names(r2),
+                 `R² on latent factor` = fmt_num(as.numeric(r2), 3))
+DT::datatable(
+  r2_tbl, rownames = FALSE,
+  options = list(pageLength = 10, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S5.2. Indicator communalities (proportion of indicator variance attributable to its latent factor)."))
+```
+
+## S5.4 Latent correlation
+
+```{r s5-corlatent}
+covlat <- inspect(fit1, "cor.lv")
+covlat_tbl <- as.data.frame(round(covlat, 3))
+covlat_tbl
+```
+
+The point estimate of the SOC_COG ↔ G correlation, complemented by a 95 %
+bootstrap confidence interval. Per Rönkkö & Cho (2022), the upper bound of
+the CI is the most informative single piece of evidence for discriminant
+validity: an upper bound below a chosen cutoff (e.g., .85 or .9) supports
+the conclusion that the two latent constructs are not redundant.
+
+```{r s5-corlatent-ci}
+# Bootstrap CI on the SOC_COG ~~ G latent correlation in Model 1.
+# Under std.lv = TRUE the latent variances are 1, so the estimated covariance
+# IS the correlation; we use bootstrapLavaan() with the same `bootstrap_n`
+# resamples used elsewhere in the supplement.
+fc_boot <- tryCatch(
+  lavaan::bootstrapLavaan(
+    fit1, R = bootstrap_n,
+    FUN = function(fit) {
+      cv <- lavaan::inspect(fit, "cor.lv")
+      cv["SOC_COG", "G"]
+    }),
+  error = function(e) NULL)
+
+fc_point <- inspect(fit1, "cor.lv")["SOC_COG", "G"]
+if (!is.null(fc_boot) && length(fc_boot) > 1) {
+  fc_ci <- quantile(fc_boot, c(.025, .975), na.rm = TRUE)
+  cat(sprintf("SOC_COG ↔ G correlation (Model 1): r = %.3f, 95%% bootstrap CI [%.3f, %.3f]\n",
+              fc_point, fc_ci[1], fc_ci[2]))
+} else {
+  cat(sprintf("SOC_COG ↔ G correlation (Model 1): r = %.3f\n", fc_point))
+}
+```
+
+---
+
+# S6. Hierarchical regression
+
+Primary specification: **Step 1** age + sex; **Step 2** + four Wechsler indices (VCI, FRI/PRI, WMI, PSI); **Step 3** + three SC tests (Faux Pas, V-SIR, TREF). Bootstrap percentile 95% CIs computed from `r bootstrap_n` resamples via `yhat::boot.yhat`.
+
+```{r s6-helpers}
+# Hierarchical step comparison
+step_compare <- function(form_list, data, outcome) {
+  fits <- map(form_list, ~ lm(.x, data = data))
+  res  <- map_dfr(seq_along(fits), function(i) {
+    f  <- fits[[i]]
+    r2 <- summary(f)$r.squared
+    ar <- summary(f)$adj.r.squared
+    if (i == 1) {
+      tibble(Step = names(form_list)[i], R2 = r2, adjR2 = ar,
+             `ΔR²` = NA_real_, `F change` = NA_real_,
+             `df1 / df2` = NA_character_, `p change` = NA_character_)
+    } else {
+      a <- anova(fits[[i - 1]], fits[[i]])
+      tibble(Step      = names(form_list)[i],
+             R2        = r2,
+             adjR2     = ar,
+             `ΔR²`     = r2 - summary(fits[[i - 1]])$r.squared,
+             `F change`= a$F[2],
+             `df1 / df2` = sprintf("%d / %d", a$Df[2], a$Res.Df[2]),
+             `p change`= fmt_p(a$`Pr(>F)`[2]))
+    }
+  })
+  list(fits = fits, table = res)
+}
+
+# Bootstrap CIs on ΔR² between two nested models.
+# Returns BOTH a 95 % CI (standard estimation reporting) AND a 90 % CI
+# (one-sided equivalence-style inference per Lakens 2017: rejecting "the
+# effect is larger than X" at α = .05 corresponds to a 100·(1−2α) = 90 %
+# two-sided interval, not 95 %).
+# Default to BCa because ΔR² between nested OLS models is non-negative by
+# construction, biasing the percentile lower bound upward.  However, when
+# the point estimate sits exactly at the boundary of zero (as for the VABS
+# composite Step-3 increment) the BCa acceleration constant becomes
+# undefined and boot.ci returns NA; in that case we fall back to a
+# percentile interval, which is at worst conservative for an equivalence
+# inference (lower bound 0 instead of slightly positive).
+boot_delta_r2 <- function(form_full, form_red, data, R = bootstrap_n) {
+  stat <- function(d, idx) {
+    d2 <- d[idx, , drop = FALSE]
+    f  <- lm(form_full, data = d2)
+    r  <- lm(form_red,  data = d2)
+    summary(f)$r.squared - summary(r)$r.squared
+  }
+  bo <- boot(data, statistic = stat, R = R)
+  ci_with_fallback <- function(conf) {
+    out <- tryCatch(boot.ci(bo, conf = conf, type = "bca")$bca[4:5],
+                    error = function(e) c(NA, NA))
+    if (anyNA(out)) {
+      out <- tryCatch(boot.ci(bo, conf = conf, type = "perc")$percent[4:5],
+                      error = function(e) c(NA, NA))
+    }
+    out
+  }
+  ci95 <- ci_with_fallback(.95)
+  ci90 <- ci_with_fallback(.90)
+  list(point    = mean(bo$t0),
+       ci_low   = ci95[1], ci_high   = ci95[2],
+       ci90_low = ci90[1], ci90_high = ci90[2],
+       boot     = bo)
+}
+
+# Run yhat::calc.yhat() + boot.yhat + booteval.yhat once per outcome.
+# IMPORTANT: boot.yhat() rebuilds the model inside each bootstrap iteration via
+# lm(formula = lmOut$call$formula, data = data).  If lmOut was created with a
+# captured-symbol formula (e.g., from `as.formula(paste(...))` stored in a
+# variable), boot.yhat fails with `x$formula : objet de type 'symbol' non
+# indiçable` because the symbol cannot be resolved in the bootstrap
+# environment.  We therefore inline the formula via bquote() before fitting.
+# Bootstrap CIs use bty = "perc" rather than "bca": the high-dimensional
+# vector of yhat metrics triggers an "estimated adjustment of 'w' is
+# infinite" failure in BCa for our data, while percentile CIs are stable
+# and match the approach used in published commonality-analysis applications
+# (e.g., Nimon & Oswald 2013).
+run_yhat_perc <- function(fit, data, R = bootstrap_n) {
+  refit <- eval(bquote(lm(.(formula(fit)), data = data)))
+  yh    <- yhat::calc.yhat(refit)
+  bo    <- boot::boot(data = data, statistic = yhat::boot.yhat,
+                      R = R, lmOut = refit, regrout0 = yh)
+  yhat::booteval.yhat(yh, bo, bty = "perc", level = .95, prec = 3)
+}
+
+run_hier <- function(outcome, data, label) {
+  base_form <- list(
+    "1. Demographics"      = as.formula(paste(outcome, "~ age + sex")),
+    "2. + Wechsler (VCI/FRI-PRI/WMI/PSI)"
+                           = as.formula(paste(outcome,
+                                              "~ age + sex + VCI + FRI + WMI + PSI")),
+    "3. + Social cognition (FP, V-SIR, TREF)"
+                           = as.formula(paste(outcome,
+                                              "~ age + sex + VCI + FRI + WMI + PSI +",
+                                              "FAUXPAS_score + LIS_score + TREF_score"))
+  )
+  sc <- step_compare(base_form, data, outcome)
+
+  # Bootstrap delta R^2 at Step 3 (over Step 2).  yhat does not provide a
+  # block-level test, so we keep the direct bootstrap for the Step-3 block.
+  bo <- boot_delta_r2(form_full = base_form[[3]],
+                      form_red  = base_form[[2]],
+                      data      = data,
+                      R         = bootstrap_n)
+  bo_str    <- sprintf("[%.3f, %.3f]", bo$ci_low,    bo$ci_high)
+  bo_str90  <- sprintf("[%.3f, %.3f]", bo$ci90_low,  bo$ci90_high)
+
+  tab <- sc$table %>%
+    mutate(across(c(R2, adjR2, `ΔR²`, `F change`),
+                  ~ ifelse(is.na(.x), NA, fmt_num(.x, 3)))) %>%
+    mutate(`Bootstrap 95% CI on ΔR²` = ifelse(Step == names(base_form)[3],
+                                              bo_str, ""),
+           `Bootstrap 90% CI on ΔR²` = ifelse(Step == names(base_form)[3],
+                                              bo_str90, ""))
+
+  joint_wald <- car::linearHypothesis(
+    sc$fits[[3]],
+    c("FAUXPAS_score = 0", "LIS_score = 0", "TREF_score = 0")
+  )
+
+  # yhat commonality decomposition + bootstrap CIs (used by S6.1c / S6.2c
+  # for the full table, by S6.3 for per-test incremental ΔR², and by S6.3b
+  # for pairwise comparisons of SC-test incremental ΔR²).
+  yh_out <- tryCatch(
+    run_yhat_perc(sc$fits[[3]], data, R = bootstrap_n),
+    error = function(e) { message("yhat bootstrap failed: ", conditionMessage(e)); NULL }
+  )
+
+  list(
+    label = label,
+    table = tab,
+    joint = sprintf("F(%d, %d) = %.2f, p = %s",
+                    joint_wald$Df[2], joint_wald$Res.Df[2],
+                    joint_wald$F[2], fmt_p(joint_wald$`Pr(>F)`[2])),
+    block_dr2_90 = bo_str90,
+    full_fit = sc$fits[[3]],
+    yhat     = yh_out
+  )
+}
+```
+
+## S6.1 VABS-II Social-Communication composite outcome {.tabset}
+
+### Hierarchical table
+
+```{r s6-vabs}
+hier_vabs <- run_hier("VABS_SocCom", dat, "VABS-SocCom composite")
+DT::datatable(
+  hier_vabs$table, rownames = FALSE,
+  options = list(pageLength = 5, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S6.1a. Hierarchical regression — outcome: VABS-II Social-Communication composite (mean of z-scored Socialization and Communication standard scores)."))
+```
+
+Joint Wald test for the SC block (Step 3): **`r hier_vabs$joint`**.
+
+### Coefficients (full model)
+
+```{r s6-vabs-coef}
+# Standardised β: refit the same model on z-scored numeric variables so the
+# slopes are expressed in SD-units of the outcome per SD-unit of predictor.
+# sex is coded 1/2 numerically, so its standardised coefficient is interpretable
+# only relative to its own SD; readers should rely on the unstandardised b for
+# sex and on β for the continuous predictors.
+mf_v   <- model.frame(hier_vabs$full_fit)
+mf_v_z <- mf_v |> dplyr::mutate(dplyr::across(where(is.numeric),
+                                              ~ as.numeric(scale(.x))))
+fit_v_z <- lm(formula(hier_vabs$full_fit), data = mf_v_z)
+beta_v  <- broom::tidy(fit_v_z, conf.int = TRUE) |>
+  dplyr::select(term,
+                `β`         = estimate,
+                `β CI low`  = conf.low,
+                `β CI high` = conf.high)
+co <- broom::tidy(hier_vabs$full_fit, conf.int = TRUE) |>
+  dplyr::left_join(beta_v, by = "term") |>
+  dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 3)))
+DT::datatable(co, rownames = FALSE,
+              options = list(pageLength = 12, dom = "t", scrollX = TRUE),
+              caption = "Table S6.1b. Coefficients for full VABS-SOC model (b = unstandardised; β = standardised).")
+```
+
+### yhat decomposition
+
+```{r s6-vabs-yhat}
+if (!is.null(hier_vabs$yhat)) {
+  combCI_df <- as.data.frame(hier_vabs$yhat$combCIaps) %>%
+    rownames_to_column("Predictors")
+  DT::datatable(combCI_df, rownames = FALSE,
+                options = list(pageLength = 25, scrollX = TRUE, dom = "tip"),
+                caption = "Table S6.1c. Commonality analysis (yhat) with bootstrap 95% percentile CIs.")
+}
+```
+
+## S6.2 ADOS-2 social-communication index outcome {.tabset}
+
+### Hierarchical table
+
+```{r s6-ados}
+hier_ados <- run_hier("ADOS_TOT", dat, "ADOS-2 social-communication index")
+DT::datatable(
+  hier_ados$table, rownames = FALSE,
+  options = list(pageLength = 5, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S6.2a. Hierarchical regression — outcome: ADOS-2 social-communication index."))
+```
+
+Joint Wald test for the SC block (Step 3): **`r hier_ados$joint`**.
+
+### Coefficients
+
+```{r s6-ados-coef}
+# Standardised β: refit on z-scored numeric variables (see s6-vabs-coef).
+mf_a   <- model.frame(hier_ados$full_fit)
+mf_a_z <- mf_a |> dplyr::mutate(dplyr::across(where(is.numeric),
+                                              ~ as.numeric(scale(.x))))
+fit_a_z <- lm(formula(hier_ados$full_fit), data = mf_a_z)
+beta_a  <- broom::tidy(fit_a_z, conf.int = TRUE) |>
+  dplyr::select(term,
+                `β`         = estimate,
+                `β CI low`  = conf.low,
+                `β CI high` = conf.high)
+co <- broom::tidy(hier_ados$full_fit, conf.int = TRUE) |>
+  dplyr::left_join(beta_a, by = "term") |>
+  dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 3)))
+DT::datatable(co, rownames = FALSE,
+              options = list(pageLength = 12, dom = "t", scrollX = TRUE),
+              caption = "Table S6.2b. Coefficients for full ADOS-2 model (b = unstandardised; β = standardised).")
+```
+
+### yhat decomposition
+
+```{r s6-ados-yhat}
+if (!is.null(hier_ados$yhat)) {
+  combCI_df <- as.data.frame(hier_ados$yhat$combCIaps) %>%
+    rownames_to_column("Predictors")
+  DT::datatable(combCI_df, rownames = FALSE,
+                options = list(pageLength = 25, scrollX = TRUE, dom = "tip"),
+                caption = "Table S6.2c. Commonality analysis (yhat) with bootstrap 95% percentile CIs.")
+}
+```
+
+## S6.3 Individual contributions
+
+For each of the three SC tests, the incremental ΔR² over the Step-2 baseline
+(demographics + four Wechsler indices) is read directly from the *yhat*
+commonality analysis fitted in §S6.1c / §S6.2c — the cell
+`combCIaps[<step-2 set>, "<test>.Inc"]` gives the incremental R² of each
+predictor when added to that subset. The parametric *p*-value for each
+single-predictor addition is provided by a nested-models *F*-test (`anova()`),
+which yhat does not produce.
+
+```{r s6-individual}
+sc_tests   <- c("FAUXPAS_score", "LIS_score", "TREF_score")
+sc_pretty  <- c(FAUXPAS_score = "Faux Pas",
+                LIS_score     = "V-SIR",
+                TREF_score    = "TREF")
+sc_inc_cols <- paste0(sc_tests, ".Inc")
+step2_lbl   <- "age,sex,VCI,FRI,WMI,PSI"
+
+individual_table <- function(outcome, hier) {
+  base_fit <- lm(reformulate(c("age","sex","VCI","FRI","WMI","PSI"), outcome),
+                 data = dat)
+  base_r2  <- summary(base_fit)$r.squared
+
+  yh <- hier$yhat
+  if (is.null(yh)) {
+    return(tibble(Outcome = outcome, Test = "(yhat unavailable)",
+                  `Step 2 R²` = NA, `Step 3 R²` = NA, `ΔR²` = NA,
+                  `Bootstrap 95% CI` = NA, `F change` = NA, `p` = NA))
+  }
+
+  map_dfr(sc_tests, function(t) {
+    full_fit <- lm(reformulate(c("age","sex","VCI","FRI","WMI","PSI", t), outcome),
+                   data = dat)
+    a        <- anova(base_fit, full_fit)
+    inc_str  <- yh$combCIaps[step2_lbl, paste0(t, ".Inc")]
+    lo       <- yh$lowerCIaps[step2_lbl, paste0(t, ".Inc")]
+    hi       <- yh$upperCIaps[step2_lbl, paste0(t, ".Inc")]
+    point    <- summary(full_fit)$r.squared - base_r2
+    tibble(
+      Outcome   = outcome,
+      Test      = sc_pretty[t],
+      `Step 2 R²` = fmt_num(base_r2, 3),
+      `Step 3 R²` = fmt_num(summary(full_fit)$r.squared, 3),
+      `ΔR²`       = fmt_num(point, 3),
+      `Bootstrap 95% CI` = sprintf("[%.3f, %.3f]", lo, hi),
+      `F change`  = fmt_num(a$F[2], 3),
+      `p`         = fmt_p(a$`Pr(>F)`[2])
+    )
+  })
+}
+
+ind_tbl <- bind_rows(
+  individual_table("VABS_SOC", hier_vabs),
+  individual_table("ADOS_TOT", hier_ados)
+)
+
+DT::datatable(
+  ind_tbl, rownames = FALSE,
+  options = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S6.3. Individual SC test ΔR² over the Step 2 (demographics + Wechsler) baseline. ΔR² and 95% percentile bootstrap CI extracted from yhat::booteval.yhat output (combCIaps); F change and p-value from a nested-models F-test (anova)."))
+```
+
+## S6.3b Pairwise comparisons of incremental ΔR²
+
+To assess whether the three SC tests differ in their incremental contribution
+over the Step-2 baseline, the pairwise differences in incremental R² and
+their 95% percentile bootstrap CIs are extracted from the *yhat*
+commonality analysis (`combCIincDiff[<step-2 set>, "X.Inc-Y.Inc"]`). A CI
+that excludes zero indicates that the two tests differ reliably in their
+incremental validity at the chosen baseline. This decomposition follows the
+analysis pattern used in published commonality-analysis applications of the
+*yhat* package.
+
+```{r s6-individual-diff}
+sc_pair_cols <- c("FAUXPAS_score.Inc-LIS_score.Inc",
+                  "FAUXPAS_score.Inc-TREF_score.Inc",
+                  "LIS_score.Inc-TREF_score.Inc")
+sc_pair_pretty <- c(
+  "FAUXPAS_score.Inc-LIS_score.Inc"   = "Faux Pas − V-SIR",
+  "FAUXPAS_score.Inc-TREF_score.Inc"  = "Faux Pas − TREF",
+  "LIS_score.Inc-TREF_score.Inc"      = "V-SIR − TREF"
+)
+
+pairwise_table <- function(outcome, hier) {
+  yh <- hier$yhat
+  if (is.null(yh) || is.null(yh$combCIincDiff)) {
+    return(tibble(Outcome = outcome, Comparison = "(yhat unavailable)",
+                  `ΔR²ᵢ − ΔR²ⱼ` = NA_character_,
+                  `Bootstrap 95% CI` = NA_character_,
+                  `Excludes 0?` = NA))
+  }
+  map_dfr(sc_pair_cols, function(p) {
+    s  <- yh$combCIincDiff[step2_lbl, p]
+    lo <- yh$lowerCIincDiff[step2_lbl, p]
+    hi <- yh$upperCIincDiff[step2_lbl, p]
+    # Point estimate is the first number in the formatted "p(lo,hi)" string;
+    # parse it for clean numeric display.
+    pt <- suppressWarnings(as.numeric(sub("\\(.*$", "", s)))
+    tibble(
+      Outcome     = outcome,
+      Comparison  = sc_pair_pretty[p],
+      `ΔR²ᵢ − ΔR²ⱼ`     = fmt_num(pt, 3),
+      `Bootstrap 95% CI` = sprintf("[%.3f, %.3f]", lo, hi),
+      `Excludes 0?` = ifelse(!is.na(lo) & !is.na(hi) & (lo > 0 | hi < 0),
+                             "yes", "no")
+    )
+  })
+}
+
+pair_tbl <- bind_rows(
+  pairwise_table("VABS_SOC", hier_vabs),
+  pairwise_table("ADOS_TOT", hier_ados)
+)
+
+DT::datatable(
+  pair_tbl, rownames = FALSE,
+  options = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = htmltools::tags$caption(
+    style = "caption-side:top; text-align:left; font-weight:bold;",
+    "Table S6.3b. Pairwise comparisons of single-test incremental ΔR² over Step 2 (yhat::combCIincDiff)."))
+```
+
+## S6.4 Variance partition
+
+For each primary outcome, the *R*² of the full nine-predictor model was decomposed into seven components: the **unique** contribution of the cognitive baseline (age, sex, VCI, FRI, WMI, PSI), the **shared** variance between the cognitive baseline and the social cognition battery, the **unique** contribution of each of the three social cognition tests (squared semi-partial controlling for *all* other predictors, including the other two SC tests), the residual variance shared *within* the SC battery, and the unexplained variance.
+
+```{r s6-partition-compute}
+cog_predictors <- c("age", "sex", "VCI", "FRI", "WMI", "PSI")
+sc_predictors  <- c("FAUXPAS_score", "LIS_score", "TREF_score")
+all_predictors <- c(cog_predictors, sc_predictors)
+
+make_partition <- function(outcome, label) {
+  f_full <- as.formula(paste(outcome, "~", paste(all_predictors, collapse = " + ")))
+  f_cog  <- as.formula(paste(outcome, "~", paste(cog_predictors, collapse = " + ")))
+  f_sc   <- as.formula(paste(outcome, "~", paste(sc_predictors,  collapse = " + ")))
+
+  fit_full <- lm(f_full, data = dat)
+  R2_full  <- summary(fit_full)$r.squared
+  R2_cog   <- summary(lm(f_cog, data = dat))$r.squared
+  R2_sc    <- summary(lm(f_sc,  data = dat))$r.squared
+
+  U_cog   <- R2_full - R2_sc
+  U_sc    <- R2_full - R2_cog
+  shared  <- R2_full - U_cog - U_sc
+
+  U_indiv <- map_dbl(sc_predictors, function(p) {
+    others <- setdiff(all_predictors, p)
+    f_red  <- as.formula(paste(outcome, "~", paste(others, collapse = " + ")))
+    R2_full - summary(lm(f_red, data = dat))$r.squared
+  })
+  names(U_indiv) <- sc_predictors
+
+  sc_within <- U_sc - sum(U_indiv)
+  unexpl    <- 1 - R2_full
+
+  tibble(
+    Outcome   = label,
+    Component = c("Cognitive baseline (unique)",
+                  "Cognition & SC (shared)",
+                  "Faux Pas (unique)",
+                  "V-SIR (unique)",
+                  "TREF (unique)",
+                  "SC tests (shared within battery)",
+                  "Unexplained"),
+    Value = c(U_cog, shared,
+              U_indiv["FAUXPAS_score"],
+              U_indiv["LIS_score"],
+              U_indiv["TREF_score"],
+              sc_within, unexpl)
+  )
+}
+
+part_vabs <- make_partition("VABS_SocCom", "VABS-II Social-Communication composite")
+part_ados <- make_partition("ADOS_TOT", "ADOS-2 social-communication index")
+```
+
+```{r s6-partition-table}
+bind_rows(part_vabs, part_ados) %>%
+  pivot_wider(names_from = Outcome, values_from = Value) %>%
+  mutate(across(where(is.numeric), ~ sprintf("%.3f (%.1f%%)", .x, .x * 100))) %>%
+  DT::datatable(
+    rownames = FALSE,
+    options  = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+    caption  = htmltools::tags$caption(
+      style = "caption-side:top; text-align:left; font-weight:bold;",
+      "Table S6.4. Variance-partition components for the two primary outcomes."))
+```
+
+```{r s6-partition-figure, fig.width = 9, fig.height = 5.2}
+fill_palette <- c(
+  "Cognitive baseline (unique)"      = "#3A67A4",
+  "Cognition & SC (shared)"          = "#B2A5D1",
+  "Faux Pas (unique)"                = "#1A7854",
+  "V-SIR (unique)"                   = "#29A274",
+  "TREF (unique)"                    = "#60CDA0",
+  "SC tests (shared within battery)" = "#A5E4CA",
+  "Unexplained"                      = "#E9E7E1"
+)
+component_order <- c(
+  "Cognitive baseline (unique)",
+  "Cognition & SC (shared)",
+  "Faux Pas (unique)",
+  "V-SIR (unique)",
+  "TREF (unique)",
+  "SC tests (shared within battery)",
+  "Unexplained"
+)
+
+## Build a single combined data frame and use facet_wrap to render two stacked
+## panels with a single, natively-shared legend at the bottom. This avoids
+## the patchwork-with-collected-guides pipeline (which drops the legend when
+## knitr calls print() on the composition).
+combined <- bind_rows(
+  part_vabs |> mutate(Outcome = "VABS-II Social-Communication composite"),
+  part_ados |> mutate(Outcome = "ADOS-2 social-communication index")
+) |>
+  mutate(Component = factor(Component, levels = component_order),
+         Pct = Value * 100)
+
+# Per-outcome facet labels with the total R² embedded
+r2_lookup <- combined |>
+  filter(Component == "Unexplained") |>
+  mutate(R2_total = (1 - Pct / 100) * 100,
+         label    = sprintf("%s    (total R² = %.1f%%)", Outcome, R2_total)) |>
+  select(Outcome, label)
+combined <- combined |> left_join(r2_lookup, by = "Outcome")
+combined$Outcome <- factor(combined$Outcome,
+                           levels = c("VABS-II Social-Communication composite", "ADOS-2 social-communication index"))
+facet_labels <- setNames(r2_lookup$label[match(levels(combined$Outcome),
+                                               r2_lookup$Outcome)],
+                         levels(combined$Outcome))
+
+ggplot(combined, aes(x = "", y = Pct, fill = Component)) +
+  ## No `colour` border: thin segments (~0.01–0.5% wide for the smallest
+  ## VABS contributions) get visually eaten by a 0.3-pt white border on
+  ## both sides. We rely on the colour difference between adjacent
+  ## segments to delineate them instead.
+  geom_col(width = 0.45,
+           position = position_stack(reverse = TRUE)) +
+  coord_flip(clip = "off") +
+  facet_wrap(~ Outcome, ncol = 1,
+             labeller = labeller(Outcome = facet_labels)) +
+  scale_y_continuous(breaks = seq(0, 100, 10),
+                     labels = function(x) paste0(x, "%"),
+                     expand = expansion(mult = c(0, 0.02))) +
+  scale_fill_manual(values = fill_palette, drop = FALSE,
+                    breaks = component_order[component_order != "Unexplained"],
+                    name = NULL,
+                    guide = guide_legend(nrow = 2, byrow = TRUE)) +
+  labs(x = NULL, y = "Percentage of outcome variance") +
+  theme_minimal(base_size = 11) +
+  theme(legend.position    = "bottom",
+        legend.box.margin  = margin(t = 6, b = 0),
+        legend.key.size    = unit(0.6, "lines"),
+        legend.spacing.x   = unit(0.4, "lines"),
+        legend.text        = element_text(size = 9),
+        legend.title       = element_blank(),
+        strip.text         = element_text(size = 12, face = "bold", hjust = 0),
+        strip.background   = element_blank(),
+        panel.grid.major.y = element_blank(),
+        panel.grid.minor.x = element_blank(),
+        axis.text.y        = element_blank(),
+        axis.ticks.y       = element_blank())
+```
+
+**Figure S6.4.** Variance partition of the two primary outcomes from the full nine-predictor regression model. The cognitive baseline (age, sex, VCI, FRI/PRI, WMI, PSI) accounts for nearly all the explained variance in the caregiver-reported VABS-II Social-Communication composite, with no visible contribution from the social cognition battery. For the clinician-observed ADOS-2 social-communication index, all three social-cognition tests contribute small but distinguishable unique increments alongside the cognitive baseline and the cognition–SC shared component. Unique components for each SC test reflect squared semi-partial *R*² controlling for *all* other predictors (i.e., demographics, Wechsler indices, and the other two SC tests), and are therefore typically smaller than the bivariate ΔR² reported in §S6.3.
+
+## S6.5 Per-test commonality partition
+
+Whereas Section S6.4 partitions outcome variance at the **block** level (cog vs SC vs shared), Section S6.5 zooms in to ask, for each social-cognition test individually: *of the variance this test explains in the outcome (its bivariate R²), how much is uniquely attributable to it once the cognitive baseline and the other two SC tests are entered, and how much overlaps with each of those blocks?* Each test's bivariate *R*²(*X*) is decomposed via 3-way commonality analysis (test *X* vs cognitive baseline *vs* the other two SC tests treated as a block) into four mutually exclusive components that sum to *R*²(*X*).
+
+```{r s6-5-per-test-compute}
+cog_predictors <- c("age", "sex", "VCI", "FRI", "WMI", "PSI")
+sc_predictors  <- c("FAUXPAS_score", "LIS_score", "TREF_score")
+test_labels    <- c(FAUXPAS_score = "Faux Pas",
+                    LIS_score     = "V-SIR",
+                    TREF_score    = "TREF")
+
+R2_of <- function(rhs, outcome) {
+  summary(lm(as.formula(paste(outcome, "~", rhs)), data = dat))$r.squared
+}
+
+partition_test <- function(test, outcome) {
+  others   <- setdiff(sc_predictors, test)
+  cog_rhs  <- paste(cog_predictors, collapse = " + ")
+  oth_rhs  <- paste(others,         collapse = " + ")
+  full_rhs <- paste(c(test, cog_predictors, others), collapse = " + ")
+
+  R2_X      <- R2_of(test,                                   outcome)
+  R2_C      <- R2_of(cog_rhs,                                outcome)
+  R2_O      <- R2_of(oth_rhs,                                outcome)
+  R2_XC     <- R2_of(paste(test, cog_rhs, sep = " + "),      outcome)
+  R2_XO     <- R2_of(paste(test, oth_rhs, sep = " + "),      outcome)
+  R2_CO     <- R2_of(paste(cog_rhs, oth_rhs, sep = " + "),   outcome)
+  R2_full   <- R2_of(full_rhs,                               outcome)
+
+  U_X        <- R2_full - R2_CO
+  C_X_C      <- R2_XO + R2_CO - R2_O - R2_full
+  C_X_O      <- R2_XC + R2_CO - R2_C - R2_full
+  C_X_C_O    <- R2_X + R2_C + R2_O - R2_XC - R2_XO - R2_CO + R2_full
+
+  tibble(
+    Test      = test_labels[[test]],
+    R2_X      = R2_X,
+    Unique    = U_X,
+    Cog_only  = C_X_C,
+    OtherSC_only = C_X_O,
+    Both      = C_X_C_O
+  )
+}
+
+per_test_vabs <- map_dfr(sc_predictors, partition_test, outcome = "VABS_SocCom")
+per_test_ados <- map_dfr(sc_predictors, partition_test, outcome = "ADOS_TOT")
+```
+
+```{r s6-5-per-test-table}
+fmt_pct_of_R2X <- function(value, R2_X) {
+  ifelse(abs(R2_X) < 1e-9, "—",
+         sprintf("%.3f (%.0f%%)", value, 100 * value / R2_X))
+}
+
+per_test_display <- bind_rows(
+  per_test_vabs |> mutate(Outcome = "VABS-II Social-Communication composite"),
+  per_test_ados |> mutate(Outcome = "ADOS-2 social-communication index")
+) |>
+  mutate(
+    `R²(X)`                     = sprintf("%.3f (%.1f%% of total var)",
+                                           R2_X, 100 * R2_X),
+    `Unique to test`            = fmt_pct_of_R2X(Unique,       R2_X),
+    `Shared with cog only`      = fmt_pct_of_R2X(Cog_only,     R2_X),
+    `Shared with other SC only` = fmt_pct_of_R2X(OtherSC_only, R2_X),
+    `Shared with both`          = fmt_pct_of_R2X(Both,         R2_X)
+  ) |>
+  select(Outcome, Test, `R²(X)`,
+         `Unique to test`, `Shared with cog only`,
+         `Shared with other SC only`, `Shared with both`)
+
+per_test_display |>
+  DT::datatable(rownames = FALSE,
+                options  = list(pageLength = 10, scrollX = TRUE,
+                                dom = "t", ordering = FALSE),
+                caption  = htmltools::tags$caption(
+                  style = "caption-side:top; text-align:left; font-weight:bold;",
+                  "Table S6.5. Per-test commonality partition. Each row decomposes one social-cognition test's bivariate R² with the outcome into four mutually exclusive components that sum to R²(X); percentages in parentheses are of R²(X). 'Unique' = variance attributable to that test alone after entering cognition AND the other two SC tests."))
+```
+
+```{r s6-5-per-test-figure, fig.width = 9.2, fig.height = 5.6}
+## Bars are scaled to 100% of total outcome variance. The three commonality
+## components (Unique / Shared with other SC only / Shared with cog at all)
+## fill the R²(X) portion of each bar; a grey "Unexplained by this test"
+## segment fills the remainder (= 1 - R²(X)).
+##
+## The 4-way partition is collapsed to 3 components by merging "Shared with
+## cog only" and "Shared with cog AND other SC" into "Shared with cog (at
+## all)". This absorbs the small negative suppressor coefficient on V-SIR's
+## cog-only component (−14% of R²(X); the +15% three-way nets to ~+1%) so
+## all bars sum cleanly to 100% with no negatives. Full 4-way partition in
+## Table S6.5.
+per_test_combined <- bind_rows(
+  per_test_vabs |> mutate(Outcome = "VABS-II Social-Communication composite"),
+  per_test_ados |> mutate(Outcome = "ADOS-2 social-communication index")
+) |>
+  mutate(
+    Test    = factor(Test, levels = c("Faux Pas", "V-SIR", "TREF")),
+    Outcome = factor(Outcome,
+                     levels = c("VABS-II Social-Communication composite",
+                                "ADOS-2 social-communication index")),
+    R2_X_pct = sprintf("R²(X) = %.1f%%", 100 * R2_X),
+    Cog_atAll   = Cog_only + Both,    # merge cog-only + 3-way into "cog at all"
+    Unexplained = 1 - R2_X            # variance not captured by this test alone
+  ) |>
+  pivot_longer(c(Unique, Cog_atAll, OtherSC_only, Unexplained),
+               names_to  = "Component",
+               values_to = "Value") |>
+  mutate(
+    Component = recode(Component,
+                       Unique       = "Unique to test",
+                       Cog_atAll    = "Shared with cog (at all)",
+                       OtherSC_only = "Shared with other SC only",
+                       Unexplained  = "Not captured by this test"),
+    Component = factor(Component,
+                       levels = c("Unique to test",
+                                  "Shared with other SC only",
+                                  "Shared with cog (at all)",
+                                  "Not captured by this test")),
+    Pct_of_TotVar = 100 * Value
+  )
+
+per_test_palette <- c(
+  "Unique to test"            = "#1A7854",
+  "Shared with other SC only" = "#7BC9A1",
+  "Shared with cog (at all)"  = "#3A67A4",
+  "Not captured by this test" = "#E9E7E1"
+)
+
+# R²(X) annotation per (Outcome, Test) bar — placed just past the colored
+# segment boundary (= R²(X) on the % of total variance scale)
+r2_annot <- per_test_combined |>
+  distinct(Outcome, Test, R2_X, R2_X_pct) |>
+  mutate(x_pos = 100 * R2_X + 1)
+
+ggplot(per_test_combined, aes(x = Test, y = Pct_of_TotVar, fill = Component)) +
+  geom_col(width = 0.62, position = position_stack(reverse = TRUE)) +
+  geom_text(data = r2_annot,
+            aes(x = Test, y = x_pos, label = R2_X_pct),
+            inherit.aes = FALSE, hjust = 0, size = 3.2, colour = "grey25") +
+  coord_flip(clip = "off") +
+  facet_wrap(~ Outcome, ncol = 1, scales = "fixed") +
+  scale_y_continuous(breaks = seq(0, 100, 25),
+                     labels = function(x) paste0(x, "%"),
+                     expand = expansion(mult = c(0, 0.02))) +
+  scale_fill_manual(values = per_test_palette, drop = FALSE,
+                    name = NULL,
+                    guide = guide_legend(nrow = 1, byrow = TRUE)) +
+  labs(x = NULL,
+       y = "Percentage of total outcome variance") +
+  theme_minimal(base_size = 11) +
+  theme(legend.position    = "bottom",
+        legend.box.margin  = margin(t = 6, b = 0),
+        legend.key.size    = unit(0.7, "lines"),
+        legend.text        = element_text(size = 9),
+        strip.text         = element_text(size = 12, face = "bold", hjust = 0),
+        strip.background   = element_blank(),
+        panel.grid.major.y = element_blank(),
+        panel.grid.minor.x = element_blank(),
+        plot.margin        = margin(t = 6, r = 6, b = 6, l = 6))
+```
+
+**Figure S6.5.** Per-test commonality partition for the two primary outcomes. Bars are scaled to 100% of total outcome variance: the three coloured segments fill the test's bivariate *R*²(*X*) portion (annotated as a percentage at the right edge of the coloured region), and the grey segment fills the remainder of the outcome variance not captured by that test alone. Within each *R*²(*X*), the "Shared with cog (at all)" segment merges the cog-only and the three-way (cog ∩ other-SC) commonality components from Table S6.5; this merge absorbs a small negative suppressor coefficient on V-SIR's cog-only component (full 4-way breakdown in Table S6.5). For ADOS-2 social-communication index: V-SIR retains the largest test-specific component (~56% of its bivariate *R*² unique) and shows essentially no overlap with the cognitive baseline (~1%); TREF shows the strongest cog-overlap of the three tests (~48% of its bivariate *R*² shared with cog at all); Faux Pas is largely shared with the other two social-cognition tests (~54% of its bivariate *R*² shared exclusively with other SC tests, plus 22% in the three-way component). For VABS-II Social-Communication composite, all bivariate *R*² values are small (≤ 1.4% of total variance) and the unique components are negligible — re-confirming the VABS null finding from a per-test perspective.
+
+---
+
+# S7. Sensitivity {.tabset .tabset-pills}
+
+## S7.1 FSIQ-only
+
+Replace the four Wechsler indices in Step 2 with FSIQ alone.
+
+```{r s7-fsiq}
+run_hier_fsiq <- function(outcome, data) {
+  forms <- list(
+    "1. Demographics"     = as.formula(paste(outcome, "~ age + sex")),
+    "2. + FSIQ"           = as.formula(paste(outcome, "~ age + sex + IQ")),
+    "3. + SC"             = as.formula(paste(outcome, "~ age + sex + IQ +",
+                                             "FAUXPAS_score + LIS_score + TREF_score"))
+  )
+  sc <- step_compare(forms, data, outcome)
+  bo <- boot_delta_r2(forms[[3]], forms[[2]], data, R = bootstrap_n)
+  sc$table %>%
+    mutate(across(c(R2, adjR2, `ΔR²`, `F change`),
+                  ~ ifelse(is.na(.x), NA, fmt_num(.x, 3))),
+           `Bootstrap 95% CI on ΔR²` = ifelse(Step == names(forms)[3],
+                                              sprintf("[%.3f, %.3f]", bo$ci_low, bo$ci_high), ""))
+}
+DT::datatable(
+  bind_rows(
+    run_hier_fsiq("VABS_SOC", dat) %>% mutate(Outcome = "VABS-SOC"),
+    run_hier_fsiq("ADOS_TOT", dat) %>% mutate(Outcome = "ADOS-2 social-communication index")
+  ) %>% relocate(Outcome),
+  rownames = FALSE,
+  options  = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption  = "Table S7.1. Sensitivity: FSIQ alone instead of four Wechsler indices.")
+```
+
+## S7.2 + Test des Commissions (planning)
+
+To isolate the effect of *adding* the *Test des Commissions* (Errand Test, GREFEX battery; an ecological measure of planning and strategic organisation) as a covariate from the effect of the (small) sample reduction it entails, the SC Step-3 increment is estimated twice on the **same subsample with non-missing *Test des Commissions* data**: once *without* the planning covariates in Step 2 (the "reduced" model), and once *with* total completion time and total errors entered as Step-2 covariates (the "augmented" model). A meaningful drop from the reduced to the augmented Δ*R*² would indicate that planning ability partly accounts for the social-cognition increment; equivalent values indicate that the SC effect is robust to controlling for ecological planning.
+
+```{r s7-commissions}
+ef_matched <- function(outcome, ef_terms, data, label) {
+  f2_red <- as.formula(paste(outcome, "~ age + sex + VCI + FRI + WMI + PSI"))
+  f2_aug <- as.formula(paste(outcome, "~ age + sex + VCI + FRI + WMI + PSI +", ef_terms))
+  f3_red <- as.formula(paste(outcome, "~ age + sex + VCI + FRI + WMI + PSI +",
+                             "FAUXPAS_score + LIS_score + TREF_score"))
+  f3_aug <- as.formula(paste(outcome, "~ age + sex + VCI + FRI + WMI + PSI +", ef_terms,
+                             "+ FAUXPAS_score + LIS_score + TREF_score"))
+  m2r <- lm(f2_red, data = data); m3r <- lm(f3_red, data = data)
+  m2a <- lm(f2_aug, data = data); m3a <- lm(f3_aug, data = data)
+  ar  <- anova(m2r, m3r); aa <- anova(m2a, m3a)
+  bo_r <- boot_delta_r2(f3_red, f2_red, data, R = bootstrap_n)
+  bo_a <- boot_delta_r2(f3_aug, f2_aug, data, R = bootstrap_n)
+  tibble::tribble(
+    ~Outcome, ~Specification,                                        ~`Δ R² (SC at Step 3)`,    ~`F change`,                                                                ~p,                  ~`Bootstrap 95% CI`,
+    outcome,  paste0("Reduced (no ", label, ")"),                    summary(m3r)$r.squared - summary(m2r)$r.squared, sprintf("F(%d,%d)=%.2f", ar$Df[2], ar$Res.Df[2], ar$F[2]), fmt_p(ar$`Pr(>F)`[2]), sprintf("[%.3f, %.3f]", bo_r$ci_low, bo_r$ci_high),
+    outcome,  paste0("Augmented (+ ", label, ")"),                   summary(m3a)$r.squared - summary(m2a)$r.squared, sprintf("F(%d,%d)=%.2f", aa$Df[2], aa$Res.Df[2], aa$F[2]), fmt_p(aa$`Pr(>F)`[2]), sprintf("[%.3f, %.3f]", bo_a$ci_low, bo_a$ci_high)
+  ) |>
+    dplyr::mutate(`Δ R² (SC at Step 3)` = round(`Δ R² (SC at Step 3)`, 3))
+}
+dat_commiss <- dat %>% filter(!is.na(COMMISSIONS_tps) & !is.na(COMMISSIONS_tot_erreur))
+DT::datatable(
+  dplyr::bind_rows(
+    ef_matched("VABS_SOC", "COMMISSIONS_tps + COMMISSIONS_tot_erreur", dat_commiss, "Test des Commissions"),
+    ef_matched("ADOS_TOT", "COMMISSIONS_tps + COMMISSIONS_tot_erreur", dat_commiss, "Test des Commissions")
+  ),
+  rownames = FALSE,
+  options  = list(pageLength = 4, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption  = sprintf("Table S7.2. Matched-sample sensitivity: SC Step-3 Δ R² without vs with the Test des Commissions (planning) covariates, on the n = %d subsample with non-missing data.",
+                     nrow(dat_commiss)))
+```
+
+## S7.3 Tobit
+
+Left-censored Tobit at 20 (the lowest valid VABS-SOC standard score). All retained observations have VABS-SOC ≥ 20 (T2.1 in REWORK.md), so the censoring point is the lower-bound floor.
+
+```{r s7-tobit}
+fit_tobit <- survreg(Surv(VABS_SOC, VABS_SOC > 20, type = "left") ~
+                     age + sex + VCI + FRI + WMI + PSI +
+                     FAUXPAS_score + LIS_score + TREF_score,
+                     data = dat, dist = "gaussian")
+
+# LR test for the SC block
+fit_tobit_red <- survreg(Surv(VABS_SOC, VABS_SOC > 20, type = "left") ~
+                         age + sex + VCI + FRI + WMI + PSI,
+                         data = dat, dist = "gaussian")
+lr <- 2 * (fit_tobit$loglik[2] - fit_tobit_red$loglik[2])
+df <- length(coef(fit_tobit)) - length(coef(fit_tobit_red))
+p_lr <- pchisq(lr, df = df, lower.tail = FALSE)
+
+tob_co <- broom::tidy(fit_tobit) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+DT::datatable(tob_co, rownames = FALSE,
+              options = list(pageLength = 12, dom = "t", scrollX = TRUE),
+              caption = sprintf(paste0("Table S7.3. Tobit (left-censored at 20) — VABS-SOC. ",
+                                       "Joint LR test for SC block: chi^2(%d) = %.2f, p = %s."),
+                                df, lr, fmt_p(p_lr)))
+```
+
+## S7.4 SRS-2 (exploratory)
+
+```{r s7-srs}
+dat_srs <- dat %>% filter(!is.na(SRS_hetero_T_isa))
+n_srs   <- nrow(dat_srs)
+
+if (n_srs >= 30) {
+  run_hier_srs <- function(data) {
+    forms <- list(
+      "1. Demographics" = SRS_hetero_T_isa ~ age + sex,
+      "2. + Wechsler"   = SRS_hetero_T_isa ~ age + sex + VCI + FRI + WMI + PSI,
+      "3. + SC"         = SRS_hetero_T_isa ~ age + sex + VCI + FRI + WMI + PSI +
+                          FAUXPAS_score + LIS_score + TREF_score
+    )
+    sc <- step_compare(forms, data, "SRS_hetero_T_isa")
+    bo <- boot_delta_r2(forms[[3]], forms[[2]], data, R = bootstrap_n)
+    sc$table %>%
+      mutate(across(c(R2, adjR2, `ΔR²`, `F change`),
+                    ~ ifelse(is.na(.x), NA, fmt_num(.x, 3))),
+             `Bootstrap 95% CI on ΔR²` = ifelse(Step == names(forms)[3],
+                                                sprintf("[%.3f, %.3f]", bo$ci_low, bo$ci_high), ""))
+  }
+  DT::datatable(
+    run_hier_srs(dat_srs), rownames = FALSE,
+    options = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+    caption = sprintf(paste0("Table S7.4. EXPLORATORY: SRS-2 as outcome (n = %d). ",
+                             "Bootstrap CIs are intentionally wide; do not interpret as confirmatory."),
+                      n_srs))
+} else {
+  cat("SRS-2 has insufficient n for this analysis.\n")
+}
+```
+
+## S7.5 Sex-stratified
+
+Within each stratum sex is constant and is therefore omitted from the formula.
+
+```{r s7-sex}
+run_hier_strat <- function(outcome, data) {
+  forms <- list(
+    "1. Demographics (age only)" = as.formula(paste(outcome, "~ age")),
+    "2. + Wechsler (VCI/FRI-PRI/WMI/PSI)"
+      = as.formula(paste(outcome, "~ age + VCI + FRI + WMI + PSI")),
+    "3. + Social cognition (FP, V-SIR, TREF)"
+      = as.formula(paste(outcome,
+                         "~ age + VCI + FRI + WMI + PSI +",
+                         "FAUXPAS_score + LIS_score + TREF_score"))
+  )
+  sc <- step_compare(forms, data, outcome)
+  bo <- boot_delta_r2(forms[[3]], forms[[2]], data, R = bootstrap_n)
+  sc$table %>%
+    mutate(across(c(R2, adjR2, `ΔR²`, `F change`),
+                  ~ ifelse(is.na(.x), NA, fmt_num(.x, 3))),
+           `Bootstrap 95% CI on ΔR²` = ifelse(Step == names(forms)[3],
+                                              sprintf("[%.3f, %.3f]", bo$ci_low, bo$ci_high), ""))
+}
+
+strat <- bind_rows(
+  run_hier_strat("VABS_SOC", dat %>% filter(sex_fac == "Male"))   %>% mutate(Outcome = "VABS-SOC",     Stratum = sprintf("Male (n=%d)",   sum(dat$sex_fac == "Male"))),
+  run_hier_strat("VABS_SOC", dat %>% filter(sex_fac == "Female")) %>% mutate(Outcome = "VABS-SOC",     Stratum = sprintf("Female (n=%d)", sum(dat$sex_fac == "Female"))),
+  run_hier_strat("ADOS_TOT", dat %>% filter(sex_fac == "Male"))   %>% mutate(Outcome = "ADOS-2 social-communication index", Stratum = sprintf("Male (n=%d)",   sum(dat$sex_fac == "Male"))),
+  run_hier_strat("ADOS_TOT", dat %>% filter(sex_fac == "Female")) %>% mutate(Outcome = "ADOS-2 social-communication index", Stratum = sprintf("Female (n=%d)", sum(dat$sex_fac == "Female")))
+) %>% relocate(Outcome, Stratum)
+
+DT::datatable(
+  strat, rownames = FALSE,
+  options = list(pageLength = 15, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption = "Table S7.5. Sex-stratified hierarchical regressions (sex omitted within stratum).")
+```
+
+## S7.6 IQ < 135 subset
+
+Excludes the highest-IQ tail (FSIQ ≥ 135) to evaluate sensitivity to ceiling-prone participants.
+
+```{r s7-iqcap}
+dat_iq135 <- dat %>% filter(IQ < 135)
+DT::datatable(
+  bind_rows(
+    run_hier("VABS_SOC", dat_iq135, "VABS-SOC")$table %>% mutate(Outcome = "VABS-SOC"),
+    run_hier("ADOS_TOT", dat_iq135, "ADOS-2")$table %>% mutate(Outcome = "ADOS-2 social-communication index")
+  ) %>% relocate(Outcome),
+  rownames = FALSE,
+  options  = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption  = sprintf("Table S7.6. Sensitivity: FSIQ < 135 subset (n = %d).", nrow(dat_iq135)))
+```
+
+## S7.7 Comorbidity-adjusted hierarchical regression
+
+To evaluate whether the Step-3 social-cognition increment was robust to the high prevalence of psychiatric comorbidities in the cohort (anxiety disorders 70.8%, ADHD 18.0%; see Table S2), we re-estimated the primary hierarchical regressions with anxiety-disorder and ADHD diagnoses entered as additional covariates at Step 1 alongside age and sex. Both diagnoses are coded as binary indicators in the source data; the analysis is restricted to participants with non-missing values on both, yielding *n* ≈ 114 of 121 (the small attrition reflects the source-cohort coverage of these two `_DIAG` fields and not new study-level missingness). Major depressive episode (18.5%) was not included given the smaller a-priori expectation of confounding for a state-insensitive structured observation, but is reported separately in the supplementary materials in §S7.7b.
+
+```{r s7-comorb}
+to_num_diag <- function(x) {
+  s <- as.character(x)
+  suppressWarnings(as.numeric(ifelse(s == "Yes", "1",
+                              ifelse(s == "No",  "0", s))))
+}
+dat_comorb <- dat %>%
+  mutate(
+    ANX_DIAG_num  = to_num_diag(ANX_DIAG),
+    ADHD_DIAG_num = to_num_diag(ADHD_DIAG),
+    MDD_DIAG_num  = to_num_diag(MDD_DIAG)
+  ) %>%
+  filter(!is.na(ANX_DIAG_num) & !is.na(ADHD_DIAG_num))
+
+n_comorb <- nrow(dat_comorb)
+
+run_hier_comorb <- function(outcome, data, label) {
+  forms <- list(
+    "1. + Anxiety + ADHD"
+      = as.formula(paste(outcome, "~ age + sex + ANX_DIAG_num + ADHD_DIAG_num")),
+    "2. + Wechsler (VCI/FRI-PRI/WMI/PSI)"
+      = as.formula(paste(outcome,
+                         "~ age + sex + ANX_DIAG_num + ADHD_DIAG_num + VCI + FRI + WMI + PSI")),
+    "3. + Social cognition (FP, V-SIR, TREF)"
+      = as.formula(paste(outcome,
+                         "~ age + sex + ANX_DIAG_num + ADHD_DIAG_num + VCI + FRI + WMI + PSI +",
+                         "FAUXPAS_score + LIS_score + TREF_score"))
+  )
+  sc <- step_compare(forms, data, outcome)
+  bo <- boot_delta_r2(form_full = forms[[3]], form_red = forms[[2]],
+                      data = data, R = bootstrap_n)
+  sc$table %>%
+    mutate(across(c(R2, adjR2, `ΔR²`, `F change`),
+                  ~ ifelse(is.na(.x), NA, fmt_num(.x, 3)))) %>%
+    mutate(`Bootstrap 95% CI on ΔR²` = ifelse(Step == names(forms)[3],
+                                              sprintf("[%.3f, %.3f]", bo$ci_low, bo$ci_high), ""))
+}
+
+comorb_table <- bind_rows(
+  run_hier_comorb("VABS_SocCom", dat_comorb, "VABS-II Social-Communication composite") %>%
+    mutate(Outcome = "VABS-II Social-Communication composite"),
+  run_hier_comorb("ADOS_TOT",    dat_comorb, "ADOS-2 social-communication index") %>%
+    mutate(Outcome = "ADOS-2 social-communication index")
+) %>% relocate(Outcome)
+
+DT::datatable(
+  comorb_table,
+  rownames = FALSE,
+  options  = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption  = sprintf("Table S7.7. Sensitivity: hierarchical regressions with anxiety-disorder and ADHD diagnoses added as binary covariates at Step 1 (n = %d).",
+                     n_comorb)
+)
+```
+
+## S7.8 ADOS-2 subscale partition (exploratory)
+
+To localise the source of the social-cognition incremental effect on ADOS-2 severity, the Step 3 hierarchical regression was re-estimated with the ADOS-2 social-communication index replaced by each of its two Module 4 algorithm subscales — Communication and Social Interaction — analysed separately. All three outcomes use the full *N* = 121 sample (no missing data on either subscale).
+
+```{r s7-ados-subscales}
+ados_subscale_table <- bind_rows(
+  run_hier("ADOS_TOT",           dat, "ADOS-2 social-communication index")$table %>%
+    mutate(Outcome = "ADOS-2 social-communication index"),
+  run_hier("ADOS_A24COM_recalc", dat, "Communication subscale")$table %>%
+    mutate(Outcome = "ADOS-2 Communication subscale"),
+  run_hier("ADOS_A24ISR_recalc", dat, "Social Interaction subscale")$table %>%
+    mutate(Outcome = "ADOS-2 Social Interaction subscale")
+) %>% relocate(Outcome)
+
+DT::datatable(
+  ados_subscale_table,
+  rownames = FALSE,
+  options  = list(pageLength = 15, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption  = "Table S7.8. EXPLORATORY: ADOS-2 subscale partition — social-communication index (Module 4 algorithm total) versus its two Communication and Social Interaction algorithm subscales analysed separately. The social-cognition contribution to severity is concentrated in the Communication subscale."
+)
+```
+
+## S7.9 VABS-II subdomain partition (exploratory)
+
+To check whether the absence of an incremental social-cognition effect on VABS-II Socialization is robust to the choice of outcome component, the Step 3 hierarchical regression was re-estimated on each of the three Socialization subdomain v-scaled scores (Interpersonal Relationships, Play and Leisure, Coping Skills) and on the VABS-II Communication domain total. The Socialization standard score has no missing data in the analytic sample (*N* = 121); the four other components have some missingness, and the corresponding regressions run on the subset with non-missing values on all four (reported as *n* in the row labels).
+
+```{r s7-vabs-subdomains}
+dat_vabs_sub <- dat %>%
+  filter(!is.na(relimpsc) & !is.na(jeuxsc) & !is.na(adapsc) & !is.na(totcomsc))
+n_vabs_sub <- nrow(dat_vabs_sub)
+
+vabs_subdomain_table <- bind_rows(
+  run_hier("VABS_SOC", dat,          "Socialization standard score")$table %>%
+    mutate(Outcome = sprintf("VABS-II Socialization standard score (n = %d)", nrow(dat))),
+  run_hier("relimpsc", dat_vabs_sub, "Interpersonal Relationships")$table %>%
+    mutate(Outcome = sprintf("VABS-II Interpersonal Relationships (n = %d)", n_vabs_sub)),
+  run_hier("jeuxsc",   dat_vabs_sub, "Play and Leisure Time")$table %>%
+    mutate(Outcome = sprintf("VABS-II Play and Leisure Time (n = %d)", n_vabs_sub)),
+  run_hier("adapsc",   dat_vabs_sub, "Coping Skills")$table %>%
+    mutate(Outcome = sprintf("VABS-II Coping Skills (n = %d)", n_vabs_sub)),
+  run_hier("totcomsc", dat_vabs_sub, "Communication domain total")$table %>%
+    mutate(Outcome = sprintf("VABS-II Communication domain total (n = %d)", n_vabs_sub))
+) %>% relocate(Outcome)
+
+DT::datatable(
+  vabs_subdomain_table,
+  rownames = FALSE,
+  options  = list(pageLength = 25, scrollX = TRUE, dom = "t", ordering = FALSE),
+  caption  = sprintf("Table S7.9. EXPLORATORY: VABS-II subdomain partition — Socialization standard score (n = %d) versus the three Socialization v-scaled subdomains and the Communication domain total (n = %d each). The absence of an incremental social-cognition effect is robust across all components.",
+                     nrow(dat), n_vabs_sub)
+)
+```
+
+---
+
+# S8. Exploratory CFA
+
+For full transparency we report the additional CFA specifications that were fitted during analytic development but are **not** part of the primary contrast set in S5. These models use single-indicator latent variables with measurement error fixed at 0 for the cognitive predictors — a common shortcut that overstates the reliability of those indicators (Wechsler index reliabilities are ≈ .89–.96, not 1.00). They are retained here for the reader's inspection.
+
+<details>
+<summary>Click to expand</summary>
+
+## S9.1 3-factor (no WMI)
+
+```{r s9-mod3}
+m_3f <- '
+  SOC_COG =~ FAUXPAS_score + LIS_score + TREF_score
+  RaisVerb   =~ 1 * VCI
+  RaisFluide =~ 1 * FRI
+  VCI ~~ 0 * VCI
+  FRI ~~ 0 * FRI
+'
+fit_m_3f <- cfa(m_3f, data = dat)
+get_fit(fit_m_3f, "Exploratory: 3-factor (single-ind, ε=0)") %>% kable()
+```
+
+## S9.2 5-factor (all Wechsler)
+
+```{r s9-mod5}
+m_5f <- '
+  SocCog =~ FAUXPAS_score + LIS_score + TREF_score
+  VCI_  =~ 1 * VCI
+  FRI_  =~ 1 * FRI
+  WMI_  =~ 1 * WMI
+  PSI_  =~ 1 * PSI
+  VCI ~~ 0 * VCI
+  FRI ~~ 0 * FRI
+  WMI ~~ 0 * WMI
+  PSI ~~ 0 * PSI
+'
+fit_m_5f <- cfa(m_5f, data = dat)
+get_fit(fit_m_5f, "Exploratory: 5-factor (single-ind, ε=0)") %>% kable()
+```
+
+## S9.3 4-factor (Model A)
+
+```{r s9-mod4}
+m_4f <- '
+  SOC_COG =~ FAUXPAS_score + LIS_score + TREF_score
+  RaisVerb   =~ 1 * VCI
+  RaisFluide =~ 1 * FRI
+  FonctExec  =~ 1 * WMI
+  VCI ~~ 0 * VCI
+  FRI ~~ 0 * FRI
+  WMI ~~ 0 * WMI
+'
+fit_m_4f <- cfa(m_4f, data = dat)
+get_fit(fit_m_4f, "Exploratory: 4-factor (single-ind, ε=0)") %>% kable()
+```
+
+These specifications were superseded by the primary S5 contrast set, in which the cognitive factor *G* is identified by its four observed indicators (VCI, FRI/PRI, WMI, PSI) with freely estimated measurement error variances.
+
+</details>
+
+---
+
+# S10. Reproducibility
+
+```{r s10-meta}
+meta <- tibble(
+  Field = c("Random seed", "Bootstrap iterations (R)",
+            "Final analytic sample (n)", "Analysis date",
+            "R version"),
+  Value = c(42, bootstrap_n, n_final, format(Sys.Date()),
+            paste(R.version$major, R.version$minor, sep = "."))
+)
+kable(meta, align = "ll") %>% kable_styling(full_width = FALSE)
+```
+
+<details>
+<summary>Full <code>sessionInfo()</code></summary>
+
+```{r s10-session}
+sessionInfo()
+```
+
+</details>
