@@ -29,6 +29,10 @@ editor_options:
   chunk_output_type: console
 ---
 
+```{css, echo=FALSE}
+.pdf-only { display: none; }
+```
+
 ```{r setup, echo=FALSE, include = FALSE}
 # ============================================================================
 # Setup: chunk options, libraries, seed, parameters
@@ -94,6 +98,35 @@ for (p in c("car", "lmtest", "sandwich", "pwr")) {
 # --- Helper: clean numeric formatting ---------------------------------------
 fmt_num <- function(x, digits = 3) formatC(x, digits = digits, format = "f")
 fmt_p   <- function(p) ifelse(p < .001, "< .001", formatC(p, digits = 3, format = "f"))
+
+# --- Display names for variables (applied at display time only) -------------
+var_dict <- c(
+  FAUXPAS_score          = "Faux Pas Test",
+  LIS_score              = "V-SIR",
+  TREF_score             = "TREF",
+  SRS_hetero_T_isa       = "SRS-2",
+  VABS_SocCom            = "VABS-II Social-Communication composite",
+  VABS_SOC               = "VABS-II Socialization",
+  VABS_COM               = "VABS-II Communication",
+  totcomsc               = "VABS-II Communication",
+  ADOS_TOT               = "ADOS-2 social-communication index",
+  a24com                 = "ADOS-2 Communication",
+  a24isr                 = "ADOS-2 Social Interaction",
+  COMMISSIONS_tps        = "Test des Commissions (time)",
+  COMMISSIONS_tot_erreur = "Test des Commissions (errors)",
+  SOC_COG                = "Social cognition",
+  IQ                     = "FSIQ"
+)
+# \\b keeps VABS_SOC from matching inside VABS_SocCom (underscore is a word character)
+relabel <- function(x) {
+  for (k in names(var_dict)) x <- gsub(paste0("\\b", k, "\\b"), var_dict[[k]], x)
+  x
+}
+relabel_df <- function(df) {
+  df %>%
+    mutate(across(where(is.character), relabel)) %>%
+    rename_with(relabel)
+}
 ```
 
 ```{r data-load, echo=FALSE}
@@ -205,6 +238,16 @@ dat <- dat %>%
 n_source <- nrow(dat_fin)   # age-eligible source cohort (= Marseille, ASD+, age 16-25)
 n_final  <- nrow(dat)
 
+# Participants assessed in 2025 whose records come from the separate 2025 extraction
+# (no usubjid). That extraction holds no treatment data; the captions of Tables S1
+# and S3 say so, and these assertions keep them true. Their VABS-II total and SRS-2,
+# also absent from it, were added in the preparation from the centre's file.
+late   <- is.na(dat$usubjid)
+n_late <- sum(late)
+stopifnot(all(format(dat$visit_date[late], "%Y") == "2025"),
+          !anyNA(dat$VABS[late]), !anyNA(dat$SRS_hetero_T_isa[late]),
+          all(is.na(dat$TTT_ACTUEL_corr[late])))
+
 # --- Integrity assertions -----------------------------------------------------
 # These make explicit the identities the manuscript relies on, so that a future
 # data refresh fails loudly rather than silently changing a reported number.
@@ -239,7 +282,7 @@ to_yesno <- function(x) {
 
 ## S1.1 Inclusion flowchart
 
-```{r s1-flowchart, fig.width = 7, fig.height = 5}
+```{r s1-flowchart, echo=FALSE, fig.width = 7, fig.height = 5}
 # Flowchart starts from the age-eligible (16-25 years), deduplicated,
 # autistic Marseille cohort with valid visit dates and valid score
 # ranges (steps 1-4 + data-validity exclusions, all applied upstream in
@@ -257,7 +300,7 @@ n_excl     <- n_no_ados + n_no_vabs + n_no_sc + n_iq
 # in analysis/Preparation CogSoc Marseille.Rmd and counted in Table S1.1b.
 fig1_box <- tibble(
   x = c(2.1, 2.1), y = c(5.2, .8), w = 1.9, h = .62,
-  label = c(sprintf("Autistic people aged 16-25 years\nassessed in Marseille\nn = %d", nrow(dat_fin)),
+  label = c(sprintf("Autistic people aged 16-25 years\nin the source cohort\nn = %d", nrow(dat_fin)),
             sprintf("Included in the analysis\nn = %d", n_final))
 )
 fig1_side <- paste0("Excluded from the analysis (n = ", n_excl, "):",
@@ -284,7 +327,9 @@ ggsave("output/figures/figure1_flowchart.png", fig1, width = 7.5, height = 4.3, 
 ```
 
 ```{r s1-upstream-counts, echo=FALSE}
-kable(cohort_counts, align = "lr",
+cohort_counts_disp <- cohort_counts %>%
+  mutate(across(where(is.character), ~ gsub("Marseille", "Source", .x)))
+kable(cohort_counts_disp, align = "lr",
       caption = "Table S1.1b. Cascade upstream of the analytic file: participants entering the source cohort and data-validity exclusions.") %>%
   kable_styling(full_width = FALSE)
 ```
@@ -365,7 +410,7 @@ label(dat$VCI)              <- "Verbal Comprehension (VCI)"
 label(dat$FRI)              <- "Reasoning index (FRI/PRI)"
 label(dat$WMI)              <- "Working Memory (WMI)"
 label(dat$PSI)              <- "Processing Speed (PSI)"
-label(dat$VABS)             <- "VABS-2 Total (not available in the 2025 export)"
+label(dat$VABS)             <- "VABS-2 Total"
 label(dat$VABS_SOC)         <- "VABS-2 Socialisation"
 label(dat$VABS_COM)         <- "VABS-2 Communication"
 #label(dat$tot)             <- "Vineland Daily living skills"
@@ -410,7 +455,8 @@ tab1 <- table1::table1(
   render    = rndr_soccom,   
   extra.col   = list(`P / Effect Size` = pvalue_cohen_or),
   overall     = "All",
-  caption     = "Table S1. Sample characteristics by sex (means, SD, n, %). Continuous rows: pooled-variance t test and Cohen's d (Male minus Female). Categorical 2 x 2 rows: chi-squared with Yates' continuity correction and odds ratio, Male vs Female. V-SIR scores are sign-reversed (higher = better)."
+  caption     = paste0("Table S1. Sample characteristics by sex (means, SD, n, %). Continuous rows: pooled-variance t test and Cohen's d (Male minus Female). Categorical 2 x 2 rows: chi-squared with Yates' continuity correction and odds ratio, Male vs Female. V-SIR scores are sign-reversed (higher = better).",
+                       sprintf(" Missing values include the %d participants assessed in 2025 whose data came from a separate extraction, which did not contain treatment data.", n_late))
 )
 tab1
 ```
@@ -429,7 +475,7 @@ t1_num <- function(x, lab) {
   }
   m <- dat$sex_fac == "Male"; f <- dat$sex_fac == "Female"
   tibble(Characteristic = lab, n = sum(is.finite(x)),
-         All = cell(x), Men = cell(x[m]), Women = cell(x[f]))
+         All = cell(x), Male = cell(x[m]), Female = cell(x[f]))
 }
 t1_bin <- function(x, lab) {
   y <- suppressWarnings(as.numeric(ifelse(as.character(x) == "Yes", "1",
@@ -440,12 +486,12 @@ t1_bin <- function(x, lab) {
   }
   m <- dat$sex_fac == "Male"; f <- dat$sex_fac == "Female"
   tibble(Characteristic = lab, n = sum(!is.na(y)),
-         All = cell(y), Men = cell(y[m]), Women = cell(y[f]))
+         All = cell(y), Male = cell(y[m]), Female = cell(y[f]))
 }
 table1_ms <- bind_rows(
   tibble(Characteristic = "Participants", n = nrow(dat), All = as.character(nrow(dat)),
-         Men = as.character(sum(dat$sex_fac == "Male")),
-         Women = as.character(sum(dat$sex_fac == "Female"))),
+         Male = as.character(sum(dat$sex_fac == "Male")),
+         Female = as.character(sum(dat$sex_fac == "Female"))),
   t1_num(dat$age, "Age, years"),
   t1_num(dat$IQ, "Full-Scale IQ"),
   t1_num(dat$VCI, "Verbal Comprehension Index"),
@@ -481,7 +527,7 @@ desc_tbl <- tibble(
                  "Analysed sample, n",
                  "Excluded, n (% of source cohort)",
                  "Analysed sample, visit dates",
-                 "Men / women, n",
+                 "Male / female, n",
                  "Aged 16-17 years, n (%)",
                  "WAIS-IV / WISC-V / WISC-IV, n",
                  "FSIQ estimated from the indices, n (%)",
@@ -586,7 +632,8 @@ if (length(ttt_keep) > 0) {
     formula_ttt, data = dat,
     extra.col = list(`P / Effect Size` = pvalue_cohen_or),
     overall   = "All",
-    caption   = "Table S3. Ongoing psychotropic treatment by therapeutic class. 2 x 2 rows: chi-squared with Yates' continuity correction and odds ratio, Male vs Female. Treatment data are not available for participants from the 2025 export."
+    caption   = paste0("Table S3. Ongoing psychotropic treatment by therapeutic class. 2 x 2 rows: chi-squared with Yates' continuity correction and odds ratio, Male vs Female.",
+                       sprintf(" Missing values include the %d participants assessed in 2025 whose data came from a separate extraction, which did not contain treatment data.", n_late))
   )
   tabs2
 } else {
@@ -674,104 +721,17 @@ plot_diag <- function(x, var) {
 
 ```{r s2-diagnostics, results = "asis", fig.width = 9, fig.height = 4, echo=FALSE}
 for (v in norm_vars) {
-  cat("###", v, "\n\n")
+  cat("###", relabel(v), "\n\n")
   x <- dat[[v]]; x <- x[is.finite(x)]
   if (length(x) >= 4 && sd(x, na.rm = TRUE) > 0) {
     sw <- shapiro.test(x)
     cat(sprintf("Shapiro-Wilk *W* = %.3f, *p* = %s &middot; skewness = %.2f &middot; kurtosis = %.2f &middot; n = %d\n\n",
                 sw$statistic, fmt_p(sw$p.value),
                 moments::skewness(x), moments::kurtosis(x), length(x)))
-    print(plot_diag(x, v))
+    print(plot_diag(x, relabel(v)))
   } else {
     cat("Insufficient n.\n\n")
   }
-  cat("\n\n")
-}
-```
-
-## S2.3 Outlier removal (Cook's distance) and re-test of normality {-}
-
-This section describes what happens to the normality diagnostics of §S2.1 when each variable's own tails are trimmed.
-
-The trim is implemented as Cook's distance from an intercept-only model with the conventional 4/*n* cutoff, but it is important to be clear about what that is. For `lm(x ~ 1)` every observation has leverage *h* = 1/*n*, so Cook's *D* reduces to (*x*ᵢ − *x̄*)² / [*n*·var(*x*)·(1 − 1/*n*)²] and the 4/*n* rule reduces algebraically to |*z*ᵢ| > 2(1 − 1/*n*) ≈ **1.99**. **This is therefore a fixed ±2-SD trim, not an influence diagnostic** — it removes roughly the most extreme 5% of any approximately normal sample by construction, so an improvement in skewness is guaranteed and carries no evidential weight. Truncating the tails can also make Shapiro-Wilk reject in data that were normal, so a rejection after the trim does not show that a departure comes from the whole distribution. This table therefore says nothing about influential observations.
-
-**The trimmed values are not used in any reported analysis**; all models in §S6–§S7 are fitted on the untrimmed data. Genuine influence and leverage diagnostics for the models that generate the paper's conclusions are reported separately in **§S6.6**.
-
-```{r s2-cook-compute}
-cook_vars <- c("VABS_SOC", "VABS_COM", "VABS_SocCom", "ADOS_TOT",
-               "TREF_score", "LIS_score", "FAUXPAS_score",
-               "COMMISSIONS_tps", "COMMISSIONS_tot_erreur",
-               "SRS_hetero_T_isa")
-
-cook_vars <- intersect(cook_vars, names(dat))
-
-lbls <- Hmisc::label(dat)
-lbls <- lbls[lbls != ""]
-cook_labs <- setNames(
-  ifelse(cook_vars %in% names(lbls), lbls[cook_vars], cook_vars),
-  cook_vars
-)
-
-cook_screen <- function(v) {
-  x  <- dat[[v]]; x <- x[is.finite(x)]
-  n  <- length(x)
-  fit0   <- lm(x ~ 1)
-  cd     <- cooks.distance(fit0)
-  thresh <- 4 / n
-  keep   <- cd <= thresh
-  x_trim <- x[keep]
-
-  sw0 <- shapiro.test(x)
-  sw1 <- if (length(x_trim) >= 4 && sd(x_trim) > 0) shapiro.test(x_trim) else NULL
-
-  list(
-    label     = cook_labs[[v]],
-    x         = x,
-    x_trim    = x_trim,
-    n_removed = sum(!keep),
-    thresh    = thresh,
-    row = tibble(
-      Variable             = cook_labs[[v]],
-      n                    = n,
-      `n removed`          = sum(!keep),
-      `Cook cutoff (4/n)`  = fmt_num(thresh, 4),
-      `Skew (before)`      = fmt_num(moments::skewness(x), 2),
-      `Skew (after)`       = if (!is.null(sw1)) fmt_num(moments::skewness(x_trim), 2) else NA_character_,
-      `Kurtosis (before)`  = fmt_num(moments::kurtosis(x), 2),
-      `Kurtosis (after)`   = if (!is.null(sw1)) fmt_num(moments::kurtosis(x_trim), 2) else NA_character_,
-      `Shapiro p (before)` = fmt_p(sw0$p.value),
-      `Shapiro p (after)`  = if (!is.null(sw1)) fmt_p(sw1$p.value) else NA_character_,
-      `Conclusion (after)` = if (is.null(sw1)) "Insufficient n after removal" else
-                             ifelse(sw1$p.value < .05, "Non-normal (p < .05)", "Normal (p >= .05)")
-    )
-  )
-}
-
-cook_results <- map(cook_vars, cook_screen)
-names(cook_results) <- cook_vars
-```
-
-```{r s2-cook-table}
-cook_table <- map_dfr(cook_results, "row")
-DT::datatable(
-  cook_table, rownames = FALSE,
-  options = list(pageLength = 10, scrollX = TRUE, dom = "tip"),
-  caption = htmltools::tags$caption(
-    style = "caption-side:top; text-align:left; font-weight:bold;",
-    "Table S2.3. Tail-trimming sensitivity of the normality diagnostics. The trim is Cook's distance from an intercept-only model at the 4/n cutoff, which is algebraically equivalent to removing observations with |z| > ~1.99 (single pass, no iterative refitting). Trimmed values are NOT used in any reported model.")
-)
-```
-
-### Before / after distributions {.tabset .tabset-pills}
-
-```{r s2-cook-plots, results = "asis", fig.width = 9, fig.height = 8, echo=FALSE}
-for (v in cook_vars) {
-  r <- cook_results[[v]]
-  cat("####", r$label, "\n\n")
-  cat(sprintf("%d of %d observations removed (Cook's D > %.4f).\n\n",
-              r$n_removed, length(r$x), r$thresh))
-  print(plot_diag(r$x,      paste0(r$label, " — before")) /
-        plot_diag(r$x_trim, paste0(r$label, " — after Cook's D removal")))
   cat("\n\n")
 }
 ```
@@ -859,7 +819,7 @@ compare_one <- function(spec, incl, excl) {
 ```{r s3-table-s0}
 compare_vars <- list(
   list(var = "age",      type = "num", label = "Age (years)"),
-  list(var = "sex",      type = "cat", label = "Sex"),
+  list(var = "sex_lab",  type = "cat", label = "Sex"),
   list(var = "IQ",       type = "num", label = "Full Scale IQ"),
   list(var = "a24tot",   type = "num", label = "ADOS-2 (mod 4) Total"),
   list(var = "VABS_SOC", type = "num", label = "VABS-II Socialization"),
@@ -884,14 +844,16 @@ binarize_ttt <- function(df, vars) {
 }
 
 incl <- dat %>%
-  mutate(group = "Included") %>%
+  mutate(group = "Included",
+         sex_lab = factor(sex, levels = c(1, 2), labels = c("Male", "Female"))) %>%
   binarize_ttt(ttt_vars_cmp)
 
 # Match on subjid_identite: usubjid is empty in the 2025 export, and an empty
 # usubjid would count every excluded participant from that export as included.
 excl <- dat_fin %>%
   filter(!(subjid_identite %in% dat$subjid_identite)) %>%
-  mutate(group = "Excluded") %>%
+  mutate(group = "Excluded",
+         sex_lab = factor(sex, levels = c(1, 2), labels = c("Male", "Female"))) %>%
   binarize_ttt(ttt_vars_cmp)
 stopifnot(nrow(excl) == n_excl)
 
@@ -1124,14 +1086,14 @@ We compare three theoretically meaningful models, following Rönkkö & Cho
 (2022) on best practice for discriminant validity assessment:
 
 - **Model 1.** Two-factor freely correlated (SC distinguishable from g).
-- **Model 2.** Two-factor with SOC_COG ↔ g correlation fixed at 0.9 — the
+- **Model 2.** Two-factor with the correlation between social cognition and general cognition fixed at .90 — the
   χ²(.9) cutoff test: rejecting this null supports a correlation below the
   conventional cutoff for nearly redundant constructs. Rönkkö & Cho recommend
   the CICFA(sys) workflow over this test; it is reported in §S5.4b.
 - **Model 3.** Single 1-factor (all indicators on one common factor) — the
   χ²(merge) test of whether two factors are needed at all. Note that under
   `std.lv = TRUE` the χ²(merge) test is mathematically equivalent to fixing
-  the SOC_COG ↔ g correlation at 1 (the χ²(1) test); we report the merge
+  the correlation between the two factors at 1 (the χ²(1) test); we report the merge
   framing as conceptually cleaner.
 
 All fits use `std.lv = TRUE` so the latent variances are fixed at 1 and the
@@ -1286,34 +1248,37 @@ DT::datatable(
 ```
 
 ```{r s5-scaling-diagnostic}
-# A direct check of whether the SCALED statistic is interpretable here.
-# Both constrained models cost exactly 1 df, so the only thing that changes is
-# how far the fixed value sits from the free estimate.  Fixing r at .80 is CLOSER
-# to the data than fixing it at .90, so it must impose less misfit.  A statistic
-# that grows as the null it tests is moved TOWARD the estimate is reporting
-# arithmetic, not evidence.
+# How the 2001 scaled difference behaves here. Both constrained models cost 1 df,
+# and fixing r at .80 is closer to the free estimate than fixing it at .90, so a
+# well-behaved statistic must be smaller at .80. The table also gives the ratio of
+# the scaled to the raw difference, which the small correction factor inflates.
 mod2_80 <- gsub("0\\.9 \\* G", "0.8 * G", mod2)
 fit2_80 <- cfa(mod2_80, data = dat, std.lv = TRUE, estimator = "MLR")
 raw_d12_80    <- as.numeric(fitMeasures(fit2_80, "chisq")) - raw_chisq[1]
 scaled_d12_80 <- anova(fit1, fit2_80)$`Chisq diff`[2]
+sc_ratio <- c(lrt12$`Chisq diff`[2] / raw_d12, scaled_d12_80 / raw_d12_80)
 scal_diag <- tibble(
-  `Constrained model` = c("SOC_COG ~~ 0.9 * G", "SOC_COG ~~ 0.8 * G"),
+  `Latent correlation fixed at` = c(".90", ".80"),
   `Raw Δχ²(1)`    = fmt_num(c(raw_d12, raw_d12_80), 2),
-  `Scaled Δχ²(1)` = fmt_num(c(lrt12$`Chisq diff`[2], scaled_d12_80), 2))
+  `Scaled Δχ²(1)` = fmt_num(c(lrt12$`Chisq diff`[2], scaled_d12_80), 2),
+  `Scaled / raw`  = fmt_num(sc_ratio, 2))
+both_decrease <- raw_d12_80 < raw_d12 && scaled_d12_80 < lrt12$`Chisq diff`[2]
 DT::datatable(
   scal_diag, rownames = FALSE,
   options = list(dom = "t", ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
-    paste0("Table S5.1b. Diagnostic for the scaling instability. Both constrained models cost 1 df; ",
+    paste0("Table S5.1b. Behaviour of the scaled chi-square difference. Both constrained models cost 1 df; ",
            "the free estimate is r = ", fmt_num(inspect(fit1, "cor.lv")["SOC_COG", "G"], 3),
            ", so fixing the correlation at .80 sits closer to the data than fixing it at .90 and ",
-           "must impose less misfit. The raw Delta chi-square ",
-           ifelse(raw_d12_80 < raw_d12, "decreases", "does not decrease"),
-           " and the scaled statistic ",
-           ifelse(scaled_d12_80 < lrt12$`Chisq diff`[2], "decreases", "increases"),
-           ". A well-behaved test decreases, so a scaled statistic that increases must not be ",
-           "quoted as an effect magnitude.")))
+           "should impose less misfit. ",
+           if (both_decrease) "Both the raw and the scaled differences decrease, as expected, but the scaled one is " else
+             paste0("The raw difference ", ifelse(raw_d12_80 < raw_d12, "decreases", "does not decrease"),
+                    " and the scaled one ", ifelse(scaled_d12_80 < lrt12$`Chisq diff`[2], "decreases", "increases"),
+                    "; the scaled one is also "),
+           sprintf("%.1f and %.1f times the raw one", sc_ratio[1], sc_ratio[2]),
+           ", because its correction factor is small (Table S5.1). It is therefore not quoted; the ",
+           "manuscript quotes the Satorra (2000) difference.")))
 ```
 
 ## S5.2 SEM diagrams {.tabset}
@@ -1365,7 +1330,7 @@ semPaths(fit3, what = "path", whatLabels = "std", layout = "tree",
 
 ```{r s5-r2}
 r2 <- inspect(fit1, "r2")
-r2_tbl <- tibble(Indicator = names(r2),
+r2_tbl <- tibble(Indicator = relabel(names(r2)),
                  `R² on latent factor` = fmt_num(as.numeric(r2), 3))
 DT::datatable(
   r2_tbl, rownames = FALSE,
@@ -1379,15 +1344,16 @@ DT::datatable(
 
 ```{r s5-corlatent}
 covlat <- inspect(fit1, "cor.lv")
-covlat_tbl <- as.data.frame(round(covlat, 3))
-covlat_tbl
+dimnames(covlat) <- list(c("Social cognition", "General cognition"),
+                         c("Social cognition", "General cognition"))
+kable(round(covlat, 3)) %>% kable_styling(full_width = FALSE)
 ```
 
-The point estimate of the SOC_COG ↔ G correlation, complemented by a 95 %
-bootstrap confidence interval. Per Rönkkö & Cho (2022), the upper bound of
-the CI is the most informative single piece of evidence for discriminant
-validity: an upper bound below a chosen cutoff (e.g., .85 or .9) supports
-the conclusion that the two latent constructs are not redundant.
+The point estimate of the correlation between the social cognition and general
+cognition factors, with a 95% bootstrap confidence interval. Per Rönkkö & Cho (2022),
+the upper bound of the CI is the most informative single piece of evidence for
+discriminant validity: an upper bound below .80, the cutoff used in the manuscript
+(§S5.4b), supports the conclusion that the two latent constructs are not redundant.
 
 ```{r s5-corlatent-ci}
 # Bootstrap CI on the SOC_COG ~~ G latent correlation in Model 1.
@@ -1410,11 +1376,11 @@ if (!is.null(fc_boot) && length(fc_boot) > 1) {
   # na.rm = TRUE alone does not exclude out-of-range correlations.
   fc_ok <- fc_boot[is.finite(fc_boot) & abs(fc_boot) <= 1]
   fc_ci <- quantile(fc_ok, c(.025, .975))
-  cat(sprintf("SOC_COG <-> G correlation (Model 1): r = %.3f, 95%% percentile bootstrap CI [%.3f, %.3f]\n",
+  cat(sprintf("Social cognition <-> general cognition correlation (Model 1): r = %.3f, 95%% percentile bootstrap CI [%.3f, %.3f]\n",
               fc_point, fc_ci[1], fc_ci[2]))
   cat(sprintf("  (R = %d requested; %d admissible draws used)\n", bootstrap_n, length(fc_ok)))
 } else {
-  cat(sprintf("SOC_COG <-> G correlation (Model 1): r = %.3f\n", fc_point))
+  cat(sprintf("Social cognition <-> general cognition correlation (Model 1): r = %.3f\n", fc_point))
 }
 ```
 
@@ -1487,7 +1453,7 @@ DT::datatable(
   options = list(dom = "t", ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
-    paste0("Table S5.3b. Wald tests of the latent SOC_COG <-> G correlation against each ",
+    paste0("Table S5.3b. Wald tests of the latent correlation between social cognition and general cognition against each ",
            "near-redundancy cutoff, using the Huber-White robust standard error from Model 1. ",
            "The .80 / .90 / 1.00 cutoffs are the boundaries of the Ronkko & Cho (2022) Table 12 ",
            "classes; .85 is included because it is the value most often quoted in the ",
@@ -1520,13 +1486,14 @@ ave_g   <- mean(lam$est.std[lam$lhs == "G"]^2)
 fl_ok   <- sqrt(min(ave_soc, ave_g)) > abs(fc_point)
 
 DT::datatable(
-  rel_tbl, rownames = FALSE,
+  relabel_df(rel_tbl) %>% mutate(Factor = ifelse(Factor == "G", "General cognition", Factor)),
+  rownames = FALSE,
   options = list(dom = "t", scrollX = TRUE, ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
     sprintf(paste0("Table S5.4. Convergent-validity and reliability indices for the two latent factors ",
                    "(conventional thresholds: AVE >= .50, omega >= .70, H >= .70). Fornell-Larcker ",
-                   "criterion: min sqrt(AVE) = %.3f vs latent r = %.3f -> %s. SOC_COG AVE = %.3f: the ",
+                   "criterion: min sqrt(AVE) = %.3f vs latent r = %.3f -> %s. Social cognition AVE = %.3f: the ",
                    "share of indicator variance due to the factor. The latent correlation is ",
                    "disattenuated, so a low AVE does not cap it, but it attenuates the ",
                    "observed-score incremental-validity estimates in S6."),
@@ -1757,22 +1724,32 @@ co <- broom::tidy(hier_vabs$full_fit, conf.int = TRUE) |>
   dplyr::left_join(beta_v, by = "term") |>
   dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 3)))
 co_vabs <- co
-DT::datatable(co, rownames = FALSE,
+DT::datatable(relabel_df(co), rownames = FALSE,
               options = list(pageLength = 12, dom = "t", scrollX = TRUE),
               caption = "Table S6.1b. Coefficients for the full VABS-II Social-Communication composite model (b = unstandardised; β = standardised).")
 ```
 
 ### yhat decomposition
 
+::: {.pdf-omit}
 ```{r s6-vabs-yhat}
+combCI_vabs <- NULL
 if (!is.null(hier_vabs$yhat)) {
   combCI_df <- as.data.frame(hier_vabs$yhat$combCIaps) %>%
     rownames_to_column("Predictors")
+  combCI_df <- relabel_df(combCI_df)
+  combCI_vabs <- combCI_df
+  write.csv(combCI_df, "output/Table_S6.1c_all_subsets_VABS-II.csv", row.names = FALSE)
   DT::datatable(combCI_df, rownames = FALSE,
                 options = list(paging = TRUE, pageLength = 25, scrollX = TRUE, dom = "tip"),
-                caption = "Table S6.1c. Commonality analysis (yhat) with bootstrap 95% percentile CIs.")
+                caption = "Table S6.1c. Commonality analysis (yhat) with bootstrap 95% percentile CIs, one row per subset of the predictors.")
 }
 ```
+:::
+
+::: {.pdf-only}
+**Table S6.1c.** Commonality analysis (yhat) with bootstrap 95% percentile CIs, one row per subset of the predictors (`r if (!is.null(combCI_vabs)) nrow(combCI_vabs)` rows). The table is not printed in the PDF; it is in the HTML version of this supplement and in the file Table_S6.1c_all_subsets_VABS-II.csv.
+:::
 
 ## S6.2 ADOS-2 social-communication index outcome {.tabset}
 
@@ -1807,22 +1784,32 @@ co <- broom::tidy(hier_ados$full_fit, conf.int = TRUE) |>
   dplyr::left_join(beta_a, by = "term") |>
   dplyr::mutate(dplyr::across(where(is.numeric), ~ round(.x, 3)))
 co_ados <- co
-DT::datatable(co, rownames = FALSE,
+DT::datatable(relabel_df(co), rownames = FALSE,
               options = list(pageLength = 12, dom = "t", scrollX = TRUE),
               caption = "Table S6.2b. Coefficients for full ADOS-2 model (b = unstandardised; β = standardised).")
 ```
 
 ### yhat decomposition
 
+::: {.pdf-omit}
 ```{r s6-ados-yhat}
+combCI_ados <- NULL
 if (!is.null(hier_ados$yhat)) {
   combCI_df <- as.data.frame(hier_ados$yhat$combCIaps) %>%
     rownames_to_column("Predictors")
+  combCI_df <- relabel_df(combCI_df)
+  combCI_ados <- combCI_df
+  write.csv(combCI_df, "output/Table_S6.2c_all_subsets_ADOS-2.csv", row.names = FALSE)
   DT::datatable(combCI_df, rownames = FALSE,
                 options = list(paging = TRUE, pageLength = 25, scrollX = TRUE, dom = "tip"),
-                caption = "Table S6.2c. Commonality analysis (yhat) with bootstrap 95% percentile CIs.")
+                caption = "Table S6.2c. Commonality analysis (yhat) with bootstrap 95% percentile CIs, one row per subset of the predictors.")
 }
 ```
+:::
+
+::: {.pdf-only}
+**Table S6.2c.** Commonality analysis (yhat) with bootstrap 95% percentile CIs, one row per subset of the predictors (`r if (!is.null(combCI_ados)) nrow(combCI_ados)` rows). The table is not printed in the PDF; it is in the HTML version of this supplement and in the file Table_S6.2c_all_subsets_ADOS-2.csv.
+:::
 
 ## S6.3a Individual contributions
 
@@ -1886,7 +1873,7 @@ ind_tbl <- bind_rows(
 )
 
 DT::datatable(
-  ind_tbl, rownames = FALSE,
+  relabel_df(ind_tbl), rownames = FALSE,
   options = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
@@ -1946,7 +1933,7 @@ pair_tbl <- bind_rows(
 )
 
 DT::datatable(
-  pair_tbl, rownames = FALSE,
+  relabel_df(pair_tbl), rownames = FALSE,
   options = list(pageLength = 10, scrollX = TRUE, dom = "t", ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
@@ -2319,7 +2306,7 @@ For the **ADOS-2 social-communication index**, the coefficients are, for Faux Pa
 
 ---
 
-# S6.6 Regression diagnostics for the two primary models
+## S6.6 Regression diagnostics for the two primary models
 
 The Step-3 models are fitted by OLS on outcomes that depart from normality
 (§S2.1). This section reports the assumption checks and influence diagnostics
@@ -2382,14 +2369,14 @@ loo_block <- function(outcome) {
 }
 loo_tbl <- bind_rows(loo_block("VABS_SocCom"), loo_block("ADOS_TOT"))
 DT::datatable(
-  loo_tbl, rownames = FALSE,
+  relabel_df(loo_tbl), rownames = FALSE,
   options = list(dom = "t", scrollX = TRUE, ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
     "Table S6.6b. Leave-one-out stability of the Step-3 block test: range of ΔR² and of the joint p-value across all n refits, each omitting one participant."))
 ```
 
-# S6.7 Exact test of the VABS-II increment against a small-effect bound
+## S6.7 Exact test of the VABS-II increment against a small-effect bound
 
 A bootstrap confidence interval is **not** an appropriate vehicle for a claim
 that Δ*R*² lies below a bound. The statistic is bounded below at zero and has a
@@ -2435,7 +2422,7 @@ equiv_test <- function(outcome, f2_bounds = c(.02, .05, .15)) {
 }
 equiv_tbl <- bind_rows(equiv_test("VABS_SocCom"), equiv_test("ADOS_TOT"))
 DT::datatable(
-  equiv_tbl, rownames = FALSE,
+  relabel_df(equiv_tbl), rownames = FALSE,
   options = list(pageLength = 10, dom = "t", scrollX = TRUE, ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
@@ -2481,13 +2468,13 @@ DT::datatable(
     "Table S6.7c. Exact test of the VABS-II composite increment against f² = .02: its power if the true increment is zero, its result under the FSIQ specification, and its range across all leave-one-out refits."))
 ```
 
-## S6.7b Is the dissociation between outcomes itself reliable?
+## S6.7b Is the difference between outcomes itself reliable?
 
-The manuscript's central claim is that incremental validity **differs between the
-two outcomes**. That is a claim about a difference, and a difference between a
-significant and a non-significant test is not itself a significant difference
-(Gelman & Stern, 2006). Because both outcomes are measured on the same
-participants, the difference is directly estimable by paired case resampling.
+The manuscript compares incremental validity across the two outcomes. A
+difference between a significant and a non-significant test is not itself a
+significant difference (Gelman & Stern, 2006), so the difference is tested
+directly here. Because both outcomes are measured on the same participants, it
+can be estimated by paired case resampling.
 
 ```{r s6-7b-dissociation}
 set.seed(42)
@@ -2529,7 +2516,7 @@ DT::datatable(
     "Table S6.7b. Paired bootstrap contrast of the incremental contributions to the two primary outcomes, resampling participants (not outcomes) so that the dependence between the two ΔR² estimates is preserved."))
 ```
 
-# S6.8 Precision and multiplicity
+## S6.8 Precision and multiplicity
 
 ```{r s6-8-power}
 u <- 3; v <- nrow(dat) - 10
@@ -2670,7 +2657,7 @@ s7_2_tbl <- dplyr::bind_rows(
   ef_matched("VABS_SOC",    "COMMISSIONS_tps + COMMISSIONS_tot_erreur", dat_commiss, "Test des Commissions")
 )
 DT::datatable(
-  s7_2_tbl,
+  relabel_df(s7_2_tbl),
   rownames = FALSE,
   options  = list(pageLength = 6, scrollX = TRUE, dom = "t", ordering = FALSE),
   caption  = sprintf(paste0("Table S7.2. Matched-sample sensitivity: SC Step-3 Δ R² without vs with the ",
@@ -2704,7 +2691,7 @@ p_lr <- pchisq(lr, df = df, lower.tail = FALSE)
 
 tob_co <- broom::tidy(fit_tobit) %>%
   mutate(across(where(is.numeric), ~ round(.x, 3)))
-DT::datatable(tob_co, rownames = FALSE,
+DT::datatable(relabel_df(tob_co), rownames = FALSE,
               options = list(pageLength = 12, dom = "t", scrollX = TRUE),
               caption = sprintf(paste0("Table S7.3. Tobit (left-censored at 20) — VABS-SOC. ",
                                        "Joint LR test for SC block: chi^2(%d) = %.2f, p = %s."),
@@ -2836,7 +2823,7 @@ sex_moderation_tbl <- bind_rows(
 )
 
 DT::datatable(
-  sex_moderation_tbl, rownames = FALSE,
+  relabel_df(sex_moderation_tbl), rownames = FALSE,
   options = list(pageLength = 5, dom = "t", ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
@@ -2924,7 +2911,7 @@ DT::datatable(
 )
 ```
 
-Table S7.7b below repeats the analysis with major depressive episode added as a third binary covariate. It is restricted to participants with non-missing values on all three diagnoses; the *n* and all effect sizes are read from the table itself rather than quoted here, so that this text cannot drift out of step with the output.
+Table S7.7b below repeats the analysis with major depressive episode added as a third binary covariate. It is restricted to participants with non-missing values on all three diagnoses; the *n* and all effect sizes are read from the table itself rather than quoted here.
 
 ```{r s7-comorb-mdd}
 dat_comorb_mdd <- dat_comorb %>%
@@ -2976,7 +2963,7 @@ DT::datatable(
 
 To localise the source of the social-cognition incremental effect on ADOS-2 severity, the Step 3 hierarchical regression was re-estimated with the ADOS-2 social-communication index replaced by each of its two Module 4 algorithm subscales — Communication and Social Interaction — analysed separately. All outcomes use the full *N* = `r nrow(dat)` sample (no missing data on any subscale).
 
-The subscales `a24com` and `a24isr` are the database algorithm scores. They sum to the primary outcome exactly (`a24com + a24isr == a24tot` for all `r nrow(dat)` participants), and re-deriving them from the items with the algorithm's recoding (item codes of 3 count as 2) gives the same values for all `r nrow(dat)` participants. Both identities are asserted in the data-load chunk.
+The two subscales are the database algorithm scores. They sum to the primary outcome exactly for all `r nrow(dat)` participants, and re-deriving them from the items with the algorithm's recoding (item codes of 3 count as 2) gives the same values for all `r nrow(dat)` participants.
 
 ```{r s7-ados-subscales}
 ados_subscale_table <- bind_rows(
@@ -3133,7 +3120,7 @@ recency_test <- function(outcome) {
 }
 recency_tbl <- bind_rows(recency_test("VABS_SocCom"), recency_test("ADOS_TOT"))
 DT::datatable(
-  recency_tbl, rownames = FALSE,
+  relabel_df(recency_tbl), rownames = FALSE,
   options = list(dom = "t", ordering = FALSE),
   caption = htmltools::tags$caption(
     style = "caption-side:top; text-align:left; font-weight:bold;",
@@ -3190,9 +3177,9 @@ spec_rows <- function(outcome, label, hier) {
     row("Anxiety and ADHD as covariates", anx_adhd, dat_comorb, step3_ci(of(comorb_table))),
     row("Anxiety, ADHD and depression as covariates", paste(anx_adhd, "+ MDD_DIAG_num"),
         dat_comorb_mdd, step3_ci(of(comorb_mdd_table))),
-    row("Men", no_sex, filter(dat, sex_fac == "Male"),
+    row("Male participants", no_sex, filter(dat, sex_fac == "Male"),
         step3_ci(filter(of(strat), startsWith(Stratum, "Male")))),
-    row("Women", no_sex, filter(dat, sex_fac == "Female"),
+    row("Female participants", no_sex, filter(dat, sex_fac == "Female"),
         step3_ci(filter(of(strat), startsWith(Stratum, "Female")))),
     row("Wechsler within 1 year of the visit", wechsler, dat_recent,
         step3_ci(filter(of(s7_10_tbl), startsWith(Sample, "Wechsler within")))),
@@ -3495,7 +3482,7 @@ ggsave("output/figures/figure2_model1.png", fig2, width = 8, height = 4.6, dpi =
 # Aggregates only: nothing at participant level is written here.
 tables_out <- list(
   cohort_counts = cohort_counts, table1 = table1_ms, descriptors = desc_tbl,
-  s0 = s0_tbl, norm = norm_table, cook = cook_table, cor_ci = cor_ci_tbl, steiger = steiger_tbl,
+  s0 = s0_tbl, norm = norm_table, cor_ci = cor_ci_tbl, steiger = steiger_tbl,
   fit = fit_compare, cicfa = cicfa_tbl, wald = wald_tbl, reliability = rel_tbl,
   loadings = lam, r2 = r2_tbl,
   fc_boot = tibble(point = fc_point, lo = unname(fc_ci[1]), hi = unname(fc_ci[2]), admissible = length(fc_ok)),
